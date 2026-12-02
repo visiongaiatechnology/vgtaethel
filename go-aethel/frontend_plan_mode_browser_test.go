@@ -178,9 +178,9 @@ func startPlanModeServer(t *testing.T, directory string, pythonPath string) (int
 	port := planModeFreePort(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	command := exec.CommandContext(ctx, pythonPath, "-m", "http.server", strconv.Itoa(port), "--bind", "127.0.0.1", "--directory", directory)
-	var serverLog bytes.Buffer
-	command.Stdout = &serverLog
-	command.Stderr = &serverLog
+	var serverOut, serverErr bytes.Buffer
+	command.Stdout = &serverOut
+	command.Stderr = &serverErr
 	if err := command.Start(); err != nil {
 		cancel()
 		t.Fatalf("start python http.server: %v", err)
@@ -196,9 +196,12 @@ func startPlanModeServer(t *testing.T, directory string, pythonPath string) (int
 	}
 	// The server is ready when the harness page is served; polling is bounded so a
 	// dead server fails the test instead of hanging it.
-	client := &http.Client{Timeout: 750 * time.Millisecond}
+	client := &http.Client{
+		Timeout:   750 * time.Millisecond,
+		Transport: &http.Transport{Proxy: nil},
+	}
 	url := fmt.Sprintf("http://127.0.0.1:%d/index.html", port)
-	for attempt := 0; attempt < 60; attempt++ {
+	for attempt := 0; attempt < 200; attempt++ {
 		response, err := client.Get(url)
 		if err == nil {
 			_ = response.Body.Close()
@@ -209,7 +212,7 @@ func startPlanModeServer(t *testing.T, directory string, pythonPath string) (int
 		time.Sleep(100 * time.Millisecond)
 	}
 	stop()
-	t.Fatalf("python http.server did not serve %s within 6s: %s", url, serverLog.String())
+	t.Fatalf("python http.server did not serve %s within 20s: %s %s", url, serverOut.String(), serverErr.String())
 	return 0, func() {}
 }
 
