@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -102,6 +103,19 @@ func resolveCesiumIonTileURL(z, x, y int) (urlStr, bearer string, ok bool) {
 	tileIonEndpoint.expiresAt = time.Now().Add(30 * time.Minute)
 	tileIonMu.Unlock()
 	return buildIonTile(tpl, z, x, y), payload.AccessToken, true
+}
+
+func allowedTileUpstreamURL(raw string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	switch host {
+	case "server.arcgisonline.com", "a.basemaps.cartocdn.com":
+		return true
+	}
+	return host == "cesium.com" || strings.HasSuffix(host, ".cesium.com")
 }
 
 func buildIonTile(tpl string, z, x, y int) string {
@@ -210,6 +224,11 @@ func HandleGeoIntTileProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !allowedTileUpstreamURL(upstreamURL) {
+		http.Error(w, `{"error":"upstream imagery URL rejected"}`, http.StatusBadGateway)
+		return
+	}
+	// #nosec G704 -- upstreamURL comes from allowlisted tile builders or Cesium Ion endpoint and is validated via allowedTileUpstreamURL above.
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, upstreamURL, nil)
 	if err != nil {
 		w.WriteHeader(http.StatusNoContent)
@@ -219,6 +238,7 @@ func HandleGeoIntTileProxy(w http.ResponseWriter, r *http.Request) {
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
+	// #nosec G704 -- destination host and HTTPS scheme validated by allowedTileUpstreamURL above.
 	resp, err := tileHTTPClient.Do(req)
 	if err != nil {
 		w.WriteHeader(http.StatusNoContent)

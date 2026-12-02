@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"testing"
 )
 
@@ -78,6 +79,21 @@ func guardTransport(transport http.RoundTripper) bool {
 	} else {
 		dialer := &net.Dialer{}
 		standard.DialContext = blockingDialer(dialer.DialContext)
+	}
+	// Block non-local requests before ProxyFromEnvironment routes them through a loopback proxy.
+	originalProxy := standard.Proxy
+	standard.Proxy = func(req *http.Request) (*url.URL, error) {
+		if req != nil && req.URL != nil && !isLocalHost(req.URL.Hostname()) && req.URL.Scheme != "http+unix" {
+			return nil, fmt.Errorf(
+				"testnet: blocked outbound request to %q. A test must not reach a live provider — "+
+					"it would spend the operator's money. Serve a stub with httptest instead, or "+
+					"allow the host deliberately if the call is genuinely intended",
+				req.URL.Host)
+		}
+		if originalProxy != nil {
+			return originalProxy(req)
+		}
+		return nil, nil
 	}
 	// A transport that dials TLS directly would bypass DialContext.
 	if standard.DialTLSContext != nil {
@@ -137,6 +153,7 @@ func guardTransportRestore(transport http.RoundTripper) error {
 		return nil
 	}
 	standard.DialContext = nil
+	standard.Proxy = http.ProxyFromEnvironment
 	return nil
 }
 

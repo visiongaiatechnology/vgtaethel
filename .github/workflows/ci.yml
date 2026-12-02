@@ -56,10 +56,11 @@ jobs:
             throw "Pinned native module is unavailable: $module"
           }
           $bin = Join-Path $PWD 'build\bin'
+          $nativeDir = Join-Path $moduleRoot 'lib\x86_64-pc-windows-gnu'
           New-Item -ItemType Directory -Force -Path $bin | Out-Null
           foreach ($file in @('onnxruntime.dll', 'sherpa-onnx-c-api.dll', 'sherpa-onnx-cxx-api.dll')) {
-            $source = Join-Path $moduleRoot $file
-            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Pinned native runtime is incomplete: $file" }
+            $source = Join-Path $nativeDir $file
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Pinned native runtime is incomplete: $file (looked in $nativeDir)" }
             Copy-Item -LiteralPath $source -Destination (Join-Path $bin $file) -Force
           }
           Add-Content -Path $env:GITHUB_PATH -Value $bin -Encoding utf8

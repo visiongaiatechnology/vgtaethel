@@ -70,8 +70,9 @@ func pruneWebView2GPUCacheDir(ebWebViewDir string, forceReset bool) {
 			fmt.Fprintf(os.Stderr, "[WEBVIEW2_GPU_HYGIENE] failed to clear %s: %v\n", dir, rmErr)
 		}
 	}
-	if cleanOk && currentVersion != "" {
-		if wErr := os.WriteFile(markerPath, []byte(currentVersion+"\n"), 0o600); wErr != nil {
+	if cleanOk && currentVersion != "" && filepath.Base(markerPath) == ".aethel_gpu_cache_ver" {
+		// #nosec G703 -- markerPath is anchored to os.UserConfigDir()/AETHEL.exe/EBWebView with a fixed filename.
+		if wErr := os.WriteFile(filepath.Clean(markerPath), []byte(currentVersion+"\n"), 0o600); wErr != nil {
 			fmt.Fprintf(os.Stderr, "[WEBVIEW2_GPU_HYGIENE] failed to write version marker %s: %v\n", markerPath, wErr)
 		}
 	}

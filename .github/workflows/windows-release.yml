@@ -48,9 +48,10 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($moduleRoot) -or -not (Test-Path -LiteralPath $moduleRoot -PathType Container)) {
             throw "Pinned native module is unavailable: $module"
           }
+          $nativeDir = Join-Path $moduleRoot 'lib\x86_64-pc-windows-gnu'
           foreach ($file in @('onnxruntime.dll', 'sherpa-onnx-c-api.dll', 'sherpa-onnx-cxx-api.dll')) {
-            $source = Join-Path $moduleRoot $file
-            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Pinned native runtime is incomplete: $file" }
+            $source = Join-Path $nativeDir $file
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Pinned native runtime is incomplete: $file (looked in $nativeDir)" }
             Copy-Item -LiteralPath $source -Destination $file -Force
           }
           Add-Content -Path $env:GITHUB_PATH -Value $PWD -Encoding utf8
