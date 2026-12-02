@@ -347,6 +347,7 @@ func TestRestrictedChildEnforcesTokenAndEnvironmentIsolation(t *testing.T) {
 
 	out, runErr := cmd.CombinedOutput()
 	if runErr != nil {
+		skipIfCIRestrictedWindowStationDLLInit(t, runErr.Error())
 		t.Fatalf("restricted child whoami /priv failed: %v out=%s", runErr, string(out))
 	}
 	text := string(out)

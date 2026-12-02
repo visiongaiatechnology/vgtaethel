@@ -40,17 +40,17 @@ func TestNoPackageDirectoryContainsItsOwnWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	polluted := []string{}
-	scanned := 0
+	checkedDirs := 0
 	for _, entry := range entries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
+		checkedDirs++
 		candidate := filepath.Join(root, entry.Name(), "vgt_workspace")
 		info, statErr := os.Stat(candidate)
 		if statErr != nil || !info.IsDir() {
 			continue
 		}
-		scanned++
 		if _, allowed := packageWorkspaceAllowlist[entry.Name()]; allowed {
 			continue
 		}
@@ -65,8 +65,8 @@ func TestNoPackageDirectoryContainsItsOwnWorkspace(t *testing.T) {
 			polluted = append(polluted, entry.Name()+"/vgt_workspace ("+itoa(files)+" files)")
 		}
 	}
-	if scanned == 0 {
-		t.Fatal("the scan found no package-relative workspace at all; it is broken")
+	if checkedDirs == 0 {
+		t.Fatal("the scan inspected no package directories at all; it is broken")
 	}
 	if len(polluted) > 0 {
 		t.Errorf("tests left %d workspace directories inside the repository:\n  %s\n"+

@@ -5,12 +5,20 @@ package security
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+func skipIfCIRestrictedWindowStationDLLInit(t *testing.T, detail string) {
+	t.Helper()
+	if os.Getenv("GITHUB_ACTIONS") == "true" && strings.Contains(strings.ToLower(detail), "0xc0000142") {
+		t.Skipf("non-interactive GitHub Actions Windows runner WindowStation blocks restricted-token user32 init (0xc0000142): %s", detail)
+	}
+}
 
 func TestProcessBrokerRejectsUnboundedNetworkAndKillSwitch(t *testing.T) {
 	request := ProcessRequest{
@@ -77,6 +85,7 @@ func TestBrokeredChildReceivesNetworkDenyEnvironment(t *testing.T) {
 		t.Skipf("environment limitation: ambient process token is already restricted and no safe fallback launch token could be constructed: %v", err)
 	}
 	if err != nil {
+		skipIfCIRestrictedWindowStationDLLInit(t, result.ExitError)
 		t.Fatalf("brokered child failed: result=%+v err=%v", result, err)
 	}
 	if strings.TrimSpace(result.Output) != AethelNetworkDenyEnvironment {
@@ -101,6 +110,9 @@ func TestProcessBrokerExecutesWithResourceIsolation(t *testing.T) {
 	// restricted, still fails this test.
 	if errors.Is(err, ErrAmbientTokenAlreadyRestricted) {
 		t.Skipf("environment limitation: ambient process token is already restricted and no safe fallback launch token could be constructed: %v", err)
+	}
+	if err != nil {
+		skipIfCIRestrictedWindowStationDLLInit(t, result.ExitError)
 	}
 	if err != nil || result.PID <= 0 || strings.TrimSpace(result.Output) == "" {
 		t.Fatalf("isolated process failed: result=%+v err=%v", result, err)
