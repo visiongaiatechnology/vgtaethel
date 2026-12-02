@@ -8,6 +8,11 @@ import { normalizeGeoQualityProfile } from './quality_profiles.js';
 import { RenderGovernor } from './render_governor.js';
 import { GeoPerformanceController } from './performance_controller.js';
 import { loadLocalWorldAtlas } from '../osint/texture_atlas.js';
+import { percentFromInteger } from '../osint/confidence.js';
+import { webglUnavailableReason } from './globe_fallback.js';
+import { useSameOriginCesiumWorkers } from './local_worker_transport.js';
+import { watchViewActivity, registerVisibilityPausable, isViewActive } from '../perf_lifecycle.js';
+import { rendererSelectionAndShaderMethods } from './enhanced_cesium_selection_shaders.js';
 
 /**
  * EnhancedCesiumRenderer:
@@ -38,6 +43,8 @@ export class EnhancedCesiumRenderer extends IGeoRenderer {
     this.lifecycleCleanup = [];
     this.budgetLevel = 0;
     this.lastInitializationError = '';
+    this.onFatalRenderIssue = typeof options.onFatalRenderIssue === 'function' ? options.onFatalRenderIssue : null;
+    this.workerTransport = null;
     this.qualityProfile = this.resolveQualityProfile();
   }
 
@@ -56,16 +63,15 @@ export class EnhancedCesiumRenderer extends IGeoRenderer {
       this.stageDiv.innerHTML = '';
     }
 
-    // 2. Mount Telemetry HUD
+    // 2. Mount Telemetry HUD (styled via global-watch.css so it never hides behind side panels)
     this.hudEl = document.createElement('div');
     this.hudEl.className = 'cesium-tactical-hud font-mono';
-    this.hudEl.style.cssText = 'position:absolute; top:12px; left:16px; font-size:9px; color:var(--vgt-cyan); pointer-events:none; z-index:10; display:flex; flex-direction:column; gap:4px;';
     this.hudEl.innerHTML = `
-      <div style="display:flex; gap:16px; align-items:center; background:rgba(4,10,24,0.85); padding:5px 10px; border-radius:4px; border:1px solid rgba(0,240,255,0.3); box-shadow:0 0 12px rgba(0,0,0,0.8);">
-        <span style="font-weight:700; color:#fff; letter-spacing:0.1em;">◈ AETHEL ENHANCED 3D // GEOINT</span>
-        <span id="cesium-hud-telemetry" style="color:var(--vgt-text-dim);">ALT: 4,500 km · SCALE: CONTINENT</span>
-        <span id="cesium-hud-provider" style="color:#00ff66;">PROVIDER: ARCGIS SATELLITE (LIVE)</span>
-        <span id="cesium-hud-shader" style="color:#ffaa00;">SENSOR: NORMAL</span>
+      <div class="cesium-tactical-hud-bar">
+        <span class="cesium-tactical-hud-title">◈ AETHEL ENHANCED 3D // GEOINT</span>
+        <span id="cesium-hud-telemetry" class="cesium-tactical-hud-telemetry">ALT: 4,500 km · SCALE: CONTINENT</span>
+        <span id="cesium-hud-provider" class="cesium-tactical-hud-provider">PROVIDER: LOCAL NATURALEARTHII (OFFLINE)</span>
+        <span id="cesium-hud-shader" class="cesium-tactical-hud-shader">SENSOR: NORMAL</span>
       </div>
     `;
     this.stageDiv.appendChild(this.hudEl);
@@ -75,9 +81,28 @@ export class EnhancedCesiumRenderer extends IGeoRenderer {
 
     const C = window.Cesium;
     if (!C) {
+      this.lastInitializationError = 'Cesium-Runtime nicht geladen (vendor/cesium/Cesium.js fehlt oder ist blockiert).';
       console.error('[CESIUM] Cesium library unavailable');
+      window.runtime?.LogError?.(`[CESIUM] ${this.lastInitializationError}`);
       return false;
     }
+
+    // Cesium 1.122 requires a WebGL2 context. Probe it before constructing the
+    // widget so the real blocker is reported instead of Cesium's generic
+    // "The browser supports WebGL, but initialization failed." error panel.
+    const webglProblem = webglUnavailableReason();
+    if (webglProblem) {
+      this.lastInitializationError = webglProblem;
+      console.error('[CESIUM] 3D unavailable:', webglProblem);
+      window.runtime?.LogError?.(`[CESIUM] ${webglProblem}`);
+      return false;
+    }
+
+    // The shipped CSP carries `worker-src 'self'`, which blocks Cesium's inline
+    // blob: worker bundle. Without its task processors the globe surface never
+    // leaves the tile load queue (black canvas). Switch to the shipped same-origin
+    // worker modules before the widget is constructed.
+    this.workerTransport = useSameOriginCesiumWorkers(C);
 
     try {
       this.viewer = new C.Viewer(this.stageDiv, {
@@ -95,6 +120,20 @@ export class EnhancedCesiumRenderer extends IGeoRenderer {
         baseLayer: false,
         requestRenderMode: true,
         maximumRenderTimeChange: Number.POSITIVE_INFINITY,
+        contextOptions: {
+          requestWebgl1: false,
+          webgl: {
+            // alpha:true + antialias:false prevents WebView2/AMD ANGLE D3D11 from promoting
+            // the canvas to an opaque MSAA DXGI swapchain that resolves to solid #FFFFFF.
+            alpha: true,
+            premultipliedAlpha: true,
+            depth: true,
+            stencil: false,
+            antialias: false,
+            preserveDrawingBuffer: false,
+            failIfMajorPerformanceCaveat: false,
+          },
+        },
       });
 
       // Suppress blocking modal error panel and log gracefully instead
@@ -107,12 +146,65 @@ export class EnhancedCesiumRenderer extends IGeoRenderer {
       const scene = this.viewer.scene;
       this.renderGovernor = new RenderGovernor(scene);
       this.applyQualityProfile(this.qualityProfile);
+      scene.backgroundColor = C.Color.fromCssColorString('#030812');
+      if (scene.skyBox) scene.skyBox.show = true;
       scene.globe.show = true;
       scene.globe.enableLighting = false;
       scene.globe.baseColor = C.Color.fromCssColorString('#0a1a35');
       scene.globe.depthTestAgainstTerrain = false;
-      scene.highDynamicRange = true;
-      if (scene.globe) scene.globe.atmosphereBrightnessShift = 0.12;
+      // Keep HDR off: HDR RGBA16F + WebView2 ANGLE D3D11 alpha/MSAA resolves to solid white on Windows GPUs.
+      scene.highDynamicRange = false;
+      if (scene.globe) scene.globe.atmosphereBrightnessShift = 0.08;
+      if (scene.renderError?.addEventListener) {
+        this.lifecycleCleanup.push(scene.renderError.addEventListener((_scene, err) => {
+          console.error('[CESIUM_RENDER_ERROR]', err);
+          this.lastInitializationError = `Cesium RenderError: ${err?.message || String(err)}`;
+        }));
+      }
+      if (scene.canvas) {
+        let contextLostTimer = null;
+        let contextLossCount = 0;
+        const clearLostTimer = () => {
+          if (contextLostTimer) {
+            clearTimeout(contextLostTimer);
+            contextLostTimer = null;
+          }
+        };
+        const onContextLost = (ev) => {
+          ev.preventDefault();
+          contextLossCount += 1;
+          this.lastInitializationError = 'WebGL2-Kontext während des Renderings verloren.';
+          console.warn('[CESIUM] WebGL2 context lost (#%d)', contextLossCount);
+          clearLostTimer();
+          const triggerFallback = () => {
+            contextLostTimer = null;
+            const currentGl = scene.context?._gl || scene.canvas?.getContext?.('webgl2');
+            if (!currentGl || currentGl.isContextLost() || contextLossCount >= 2) {
+              this.onFatalRenderIssue?.(
+                'WebGL2-GPU-Kontext abgestürzt (White-Canvas/Sad-Face verhindert) — 2D-Fallback aktiv.',
+              );
+            }
+          };
+          // If GPU crashes twice or fails to restore within 1400ms, replace dead canvas cleanly.
+          contextLostTimer = setTimeout(triggerFallback, contextLossCount >= 2 ? 120 : 1400);
+        };
+        const onContextRestored = () => {
+          clearLostTimer();
+          this.lastInitializationError = '';
+          console.info('[CESIUM] WebGL2 context restored');
+          try {
+            this.viewer?.resize?.();
+            scene.requestRender?.();
+          } catch (_) {}
+        };
+        scene.canvas.addEventListener('webglcontextlost', onContextLost);
+        scene.canvas.addEventListener('webglcontextrestored', onContextRestored);
+        this.lifecycleCleanup.push(() => {
+          clearLostTimer();
+          scene.canvas?.removeEventListener('webglcontextlost', onContextLost);
+          scene.canvas?.removeEventListener('webglcontextrestored', onContextRestored);
+        });
+      }
 
       // Connect sub-managers
       this.cameraController.setViewer(this.viewer);
@@ -199,6 +291,26 @@ export class EnhancedCesiumRenderer extends IGeoRenderer {
         this.renderGovernor?.request(`scene-state:${event}`);
       }));
 
+      // Pause the Cesium render loop while the Global Watch view is inactive or
+      // the window is hidden: a display:none WebGL loop spends the whole shell's
+      // frame budget for invisible pixels.
+      const renderView = document.getElementById('view-global-watch') || this.container;
+      const stopRenderLoop = () => {
+        if (this.viewer) this.viewer.useDefaultRenderLoop = false;
+      };
+      const startRenderLoop = () => {
+        if (!this.viewer) return;
+        this.viewer.useDefaultRenderLoop = true;
+        this.viewer.resize?.();
+        this.renderGovernor?.request?.('view-active');
+        this.viewer.scene?.requestRender?.();
+      };
+      this.lifecycleCleanup.push(
+        watchViewActivity(renderView, { onActive: startRenderLoop, onInactive: stopRenderLoop }),
+        registerVisibilityPausable({ pause: stopRenderLoop, resume: startRenderLoop }),
+      );
+      if (!isViewActive(renderView)) stopRenderLoop();
+
       this.performanceController = new GeoPerformanceController(this.viewer, (level) => {
         this.budgetLevel = level;
         this.sceneState.setQuality(this.qualityProfile.name, level, this.qualityProfile.dynamicQuality);
@@ -208,8 +320,9 @@ export class EnhancedCesiumRenderer extends IGeoRenderer {
       this.applyPreferences(loadGlobalWatchPreferences());
       this.entityRenderer.applyCameraLOD(initialAlt);
 
-      // Start Telemetry HUD Loop
+      // Start Telemetry HUD Loop & WebView2 white-canvas guard
       this.startTelemetryLoop();
+      this.startWhiteCanvasWatchdog(scene);
       this.entityRenderer.sync(this.entities, this.sceneState.layers, this.relations);
       this.renderGovernor.request('initialized');
       return true;
@@ -219,265 +332,6 @@ export class EnhancedCesiumRenderer extends IGeoRenderer {
       window.runtime?.LogError?.(`[CESIUM] ${this.lastInitializationError}`);
       this.destroy();
       return false;
-    }
-  }
-
-  relationSelection(relation) {
-    const latitude = (Number(relation.origin?.lat) + Number(relation.target?.lat)) / 2;
-    const longitude = (Number(relation.origin?.lon) + Number(relation.target?.lon)) / 2;
-    return {
-      id: relation.id,
-      title: `${relation.origin_name} → ${relation.target_name}`,
-      summary: `${relation.action} · ${relation.assessment || 'Keine zusätzliche Bewertung.'}`,
-      source: 'SHADOW OSINT',
-      domain: relation.category === 'CYBER' ? 'cyber' : 'conflict',
-      status: 'inference',
-      assessment_status: relation.assessment_status,
-      attribution_status: relation.attribution_status,
-      confidence: relation.confidence,
-      evidence_ids: relation.evidence_ids,
-      source_ids: relation.source_ids,
-      report_id: relation.report_id,
-      location_precision: `${relation.origin_precision} → ${relation.target_precision}`,
-      lat: Number.isFinite(latitude) ? latitude : null,
-      lon: Number.isFinite(longitude) ? longitude : null,
-      timestamp: relation.timestamp,
-      provenance: 'shadow-evidence-adapter',
-    };
-  }
-
-  entitySelection(entity) {
-    const assessment = String(entity.assessment_status || 'RAW');
-    return {
-      id: entity.id,
-      title: entity.label || entity.id,
-      summary: entity.metadata?.assessment || entity.classification || 'Keine zusätzliche Bewertung.',
-      source: entity.source || 'GEOINT',
-      domain: String(entity.type || 'entity').toLowerCase(),
-      status: ['SUPPORTED', 'ASSESSED', 'CORRELATED'].includes(assessment) ? 'inference' : assessment === 'CONFIRMED' ? 'verified' : 'raw',
-      assessment_status: assessment,
-      location_precision: entity.location_precision || 'UNKNOWN',
-      confidence: Number(entity.confidence || 0),
-      freshness: Number(entity.freshness || 0),
-      evidence_ids: Array.isArray(entity.evidence) ? entity.evidence : [],
-      source_ids: Array.isArray(entity.source_ids) ? entity.source_ids : [],
-      lat: Number(entity.position?.lat),
-      lon: Number(entity.position?.lon),
-      altitude: Number(entity.position?.alt || 0),
-      timestamp: entity.timestamp,
-      track_id: ['AIRCRAFT', 'MIL_AIRCRAFT', 'VESSEL', 'SATELLITE'].includes(entity.type) ? entity.id : '',
-      provenance: 'geoint-entity-bus',
-      stream: entity.type === 'CAMERA' ? String(entity.stream || '') : '',
-    };
-  }
-
-  focusPickedEntity(entity) {
-    const lat = Number(entity?.position?.lat);
-    const lon = Number(entity?.position?.lon);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
-    const objectAltitude = Math.max(0, Number(entity.position?.alt) || 0);
-    const focusAltitude = entity.type === 'CAMERA' ? 9000
-      : entity.type === 'VESSEL' ? 22000
-        : entity.type === 'SATELLITE' ? Math.max(1500000, objectAltitude + 700000)
-          : ['EARTHQUAKE', 'VOLCANO', 'FIRE'].includes(entity.type) ? 120000
-            : ['AIRCRAFT', 'MIL_AIRCRAFT'].includes(entity.type) ? Math.max(55000, objectAltitude + 35000)
-              : 65000;
-    this.cameraController.flyTo(lat, lon, focusAltitude, focusAltitude < 150000 ? -42 : -68, 0, 1.2);
-  }
-
-  async ensureCesium() {
-    if (window.Cesium) return true;
-    return new Promise((resolve) => {
-      let count = 0;
-      const t = setInterval(() => {
-        if (window.Cesium) {
-          clearInterval(t);
-          resolve(true);
-        } else if (++count > 40) {
-          clearInterval(t);
-          resolve(false);
-        }
-      }, 100);
-    });
-  }
-
-  startTelemetryLoop() {
-    if (this.telemetryInterval) clearTimeout(this.telemetryInterval);
-    const C = window.Cesium;
-
-    const tick = () => {
-      if (!this.viewer || !C) return;
-      try {
-        const cam = this.viewer.camera;
-        const altM = cam.positionCartographic.height;
-        const altKm = Math.round(altM / 1000);
-        const lat = C.Math.toDegrees(cam.positionCartographic.latitude).toFixed(2);
-        const lon = C.Math.toDegrees(cam.positionCartographic.longitude).toFixed(2);
-        const scalePreset = this.sceneState.deriveScalePreset(altM);
-        const performanceState = this.performanceController?.diagnostics() || { averageFPS: 0, budgetLevel: 0 };
-        const visibleEntities = this.entityRenderer.visibleCount();
-        const tileCount = Number(this.viewer.scene.globe?._surface?._tilesToRender?.length || 0);
-        this.sceneState.diagnostics = { ...this.sceneState.diagnostics, averageFPS: performanceState.averageFPS, visibleEntities, tileCount, budgetLevel: performanceState.budgetLevel };
-
-        const telemEl = document.getElementById('cesium-hud-telemetry');
-        const mapCoordsEl = document.getElementById('gw-map-coords');
-        const altStr = altKm >= 1 ? `${altKm.toLocaleString()} km` : `${Math.round(altM)} m`;
-        if (telemEl) {
-          telemEl.textContent = `LAT: ${lat}° · LON: ${lon}° · ALT: ${altStr} · SCALE: ${scalePreset} · FPS: ${performanceState.averageFPS.toFixed(0)} · VISIBLE: ${visibleEntities}/${this.entities.length} · TILES: ${tileCount} · BUDGET: ${performanceState.budgetLevel}`;
-        }
-        if (mapCoordsEl) mapCoordsEl.textContent = `LAT ${lat}° · LON ${lon}° · SCALE ${scalePreset} · ALT ${altStr}`;
-      } catch (_) {}
-      if (this.viewer) this.telemetryInterval = setTimeout(tick, document.hidden ? 5000 : 1000);
-    };
-    this.telemetryInterval = setTimeout(tick, 1000);
-  }
-
-  setData(regions, links, entities) {
-    if (Array.isArray(entities)) {
-      this.entities = entities;
-    }
-    this.relations = Array.isArray(links) ? links : [];
-    this.entityRenderer.sync(this.entities, this.sceneState.layers, this.relations);
-    this.renderGovernor?.request('data-sync');
-  }
-
-  setLayers(layerState) {
-    if (layerState && typeof layerState === 'object') {
-      for (const [k, v] of Object.entries(layerState)) {
-        this.sceneState.setLayer(k, v);
-      }
-      this.entityRenderer.sync(this.entities, this.sceneState.layers, this.relations);
-      this.renderGovernor?.request('layer-change');
-    }
-  }
-
-  // Camera commands
-  focus(lat, lon, zoomOrScale) {
-    let alt = 50000;
-    if (zoomOrScale) {
-      const z = Number(zoomOrScale);
-      alt = z > 5 ? Math.max(800, 40000000 / Math.pow(2, z)) : Math.max(2000, 3000000 / z);
-    }
-    this.cameraController.focus(lat, lon, alt);
-  }
-
-  flyTo(lat, lon, altitude, pitch = -35, heading = 0, duration = 2.0) {
-    this.cameraController.flyTo(lat, lon, altitude, pitch, heading, duration);
-  }
-
-  focusRegion(regionKey) {
-    this.cameraController.focusRegion(regionKey);
-  }
-
-  trackEntity(entityId) {
-    if (!entityId) {
-      this.cameraController.stopTracking();
-      return;
-    }
-    const ent = this.entities.find(e => e.id === entityId);
-    if (ent) {
-      this.cameraController.track(ent);
-    }
-  }
-
-  zoomIn() {
-    this.cameraController.zoomIn();
-  }
-
-  zoomOut() {
-    this.cameraController.zoomOut();
-  }
-
-  resetGlobe() {
-    this.cameraController.resetGlobe();
-  }
-
-  async setMapProvider(providerKey, apiKey = '') {
-    return this.layerManager.setMapProvider(providerKey, apiKey);
-  }
-
-  applyShader(shaderType) {
-    this.activeShader = shaderType;
-    this.sceneState.setSensorMode(shaderType);
-    const C = window.Cesium;
-    if (!this.viewer || !C) return;
-
-    const shaderTag = document.getElementById('cesium-hud-shader');
-    if (shaderTag) shaderTag.textContent = `SENSOR: ${shaderType}`;
-
-    if (this.postProcessStage) {
-      try {
-        this.viewer.scene.postProcessStages.remove(this.postProcessStage);
-      } catch (_) {}
-      this.postProcessStage = null;
-    }
-
-    if (shaderType === SENSOR_SHADERS.NORMAL || !this.qualityProfile.sensorEffects || this.qualityProfile.postProcessingLevel === 'off' || !this.qualityProfile.postProcessing || this.budgetLevel >= 2) {
-      this.renderGovernor?.request('shader-disabled');
-      return;
-    }
-
-    let fragmentShader = '';
-    switch (shaderType) {
-      case SENSOR_SHADERS.FLIR_WHITE_HOT:
-        fragmentShader = `
-          uniform sampler2D colorTexture;
-          varying vec2 v_textureCoordinates;
-          void main() {
-            vec4 color = texture2D(colorTexture, v_textureCoordinates);
-            float lum = dot(color.rgb, vec3(0.299, 0.587, 0.114));
-            gl_FragColor = vec4(vec3(lum * 1.35), color.a);
-          }`;
-        break;
-
-      case SENSOR_SHADERS.FLIR_IRONBOW:
-        fragmentShader = `
-          uniform sampler2D colorTexture;
-          varying vec2 v_textureCoordinates;
-          void main() {
-            vec4 color = texture2D(colorTexture, v_textureCoordinates);
-            float lum = dot(color.rgb, vec3(0.299, 0.587, 0.114));
-            vec3 iron = clamp(vec3(
-              sin(lum * 3.1415 - 0.2) * 1.5,
-              sin(lum * 3.1415 * 0.7) * 1.2,
-              cos(lum * 3.1415 * 0.5) * 1.8
-            ), 0.0, 1.0);
-            gl_FragColor = vec4(iron, color.a);
-          }`;
-        break;
-
-      case SENSOR_SHADERS.NVG_GREEN:
-        fragmentShader = `
-          uniform sampler2D colorTexture;
-          varying vec2 v_textureCoordinates;
-          void main() {
-            vec4 color = texture2D(colorTexture, v_textureCoordinates);
-            float lum = dot(color.rgb, vec3(0.299, 0.587, 0.114));
-            vec3 nvg = vec3(0.1, 1.0, 0.3) * lum * 1.4;
-            gl_FragColor = vec4(nvg, color.a);
-          }`;
-        break;
-
-      case SENSOR_SHADERS.CRT_HUD:
-        fragmentShader = `
-          uniform sampler2D colorTexture;
-          varying vec2 v_textureCoordinates;
-          void main() {
-            vec4 color = texture2D(colorTexture, v_textureCoordinates);
-            float scanline = sin(v_textureCoordinates.y * 750.0) * 0.08;
-            vec3 crt = color.rgb - scanline;
-            crt *= vec3(0.88, 1.08, 1.15);
-            gl_FragColor = vec4(crt, color.a);
-          }`;
-        break;
-    }
-
-    if (fragmentShader) {
-      try {
-        this.postProcessStage = new C.PostProcessStage({ fragmentShader });
-        this.viewer.scene.postProcessStages.add(this.postProcessStage);
-        this.renderGovernor?.request('shader-change');
-      } catch (_) {}
     }
   }
 
@@ -551,7 +405,8 @@ export class EnhancedCesiumRenderer extends IGeoRenderer {
     scene.globe.showGroundAtmosphere = profile.atmosphere && budgetLevel < 2;
     scene.fog.enabled = profile.fog && profile.atmosphere && budgetLevel < 3;
     scene.shadowMap.enabled = profile.shadows && budgetLevel === 0;
-    if (Number.isFinite(scene.msaaSamples)) scene.msaaSamples = profile.antiAliasing && budgetLevel < 2 ? 4 : 1;
+    if (Number.isFinite(scene.msaaSamples)) scene.msaaSamples = 1;
+    scene.highDynamicRange = false;
     scene.globe.tileCacheSize = profile.highResolutionTextures && budgetLevel === 0 ? 300 : 100;
     this.entityRenderer.setOptions({ quality: profile, budgetLevel });
     this.renderGovernor?.request('quality-budget');
@@ -561,6 +416,51 @@ export class EnhancedCesiumRenderer extends IGeoRenderer {
     if (this.viewer && this.viewer.resize) {
       this.viewer.resize();
     }
+  }
+
+  /** Detect solid white WebGL2 swapchain output inside postRender before buffer swap. */
+  startWhiteCanvasWatchdog(scene) {
+    if (!scene?.postRender?.addEventListener || !this.onFatalRenderIssue) return;
+    const gl = scene.context?._gl || scene.canvas?.getContext?.('webgl2');
+    if (!gl || typeof gl.readPixels !== 'function') return;
+    const sample = new Uint8Array(4);
+    let lastProbeAt = 0;
+    let whiteStreak = 0;
+    let frames = 0;
+    let triggered = false;
+    const pts = [[0.5, 0.5], [0.22, 0.28], [0.78, 0.28], [0.22, 0.72], [0.78, 0.72]];
+    const detach = scene.postRender.addEventListener(() => {
+      if (triggered) return;
+      frames++;
+      const now = performance.now();
+      const cadence = frames < 8 ? 500 : 3500;
+      if (frames < 3 || now - lastProbeAt < cadence) return;
+      lastProbeAt = now;
+      if (gl.isContextLost?.()) {
+        triggered = true;
+        queueMicrotask(() => this.onFatalRenderIssue?.('WebGL2-Kontext verloren — wechsle automatisch auf 2D-Projektion.'));
+        return;
+      }
+      const w = gl.drawingBufferWidth || scene.canvas?.width || 0;
+      const h = gl.drawingBufferHeight || scene.canvas?.height || 0;
+      if (w < 32 || h < 32) return;
+      let allWhite = true;
+      for (const [fx, fy] of pts) {
+        gl.readPixels(Math.floor(w * fx), Math.floor(h * fy), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, sample);
+        if (sample[0] < 246 || sample[1] < 246 || sample[2] < 246) {
+          allWhite = false;
+          break;
+        }
+      }
+      whiteStreak = allWhite ? whiteStreak + 1 : 0;
+      if (whiteStreak >= 3) {
+        triggered = true;
+        const msg = 'WebView2/GPU liefert ein weißes WebGL2-Bild — wechsle automatisch auf 2D-Projektion.';
+        console.warn('[CESIUM] Solid white framebuffer detected, activating 2D fallback.');
+        queueMicrotask(() => this.onFatalRenderIssue?.(msg));
+      }
+    });
+    this.lifecycleCleanup.push(detach);
   }
 
   destroy() {
@@ -590,4 +490,8 @@ export class EnhancedCesiumRenderer extends IGeoRenderer {
       this.stageDiv.style.display = 'none';
     }
   }
+}
+
+for (const [name, method] of Object.entries(rendererSelectionAndShaderMethods)) {
+  Object.defineProperty(EnhancedCesiumRenderer.prototype, name, { value: method, writable: true, configurable: true });
 }

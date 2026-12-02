@@ -1,115 +1,97 @@
-# VGT AETHEL :: OMEGA ROADMAP
+# VGT AETHEL :: V5 ROADMAP
 
-**STATUS:** PLATINUM // TRANSITION TO DIAMOND
-**MISSION:** TECHNOLOGISCHE SOUVERÄNITÄT & AUTONOME INTELLIGENZ
+**STATUS:** V5 GENERATION — BETA, RELEASE-GATE BLOCKED FOR PUBLIC DISTRIBUTION
 
-Diese Roadmap definiert die Evolution von VGT AETHEL vom Inference-Broker zum vollständig autonomen, lokalen System-Agenten. Wir akzeptieren keinen Vendor-Lock-in. Wir bauen Souveränität.
+Diese Roadmap beschreibt den tatsächlichen Stand der **Aethel V5**-Generierung
+(technische Version `5.0.0-beta.1`, Display-Version `V5.0`, Stand 2026-12-01). Sie ersetzt die
+ältere V4-Roadmap (Rust/Next.js/Groq-Generation), die nicht mehr dem ausgelieferten
+Go/Wails-Runtime entspricht.
 
----
-
-## 🟢 PHASE I: GENESIS & FUNDAMENT (Abgeschlossen/Polishing)
-*Ziel: Etablierung der kognitiven Kern-Infrastruktur und des Interfaces.*
-
-- [x] **VGT Core Engine (Rust)**
-    - [x] Model Registry (Preise, Specs, Tier-System)
-    - [x] Inference Engine (Groq LPU Connector)
-    - [x] High-Performance Streaming Architecture
-- [x] **VGT API Gateway (Axum)**
-    - [x] SSE (Server-Sent Events) für Realtime-Token-Streaming
-    - [x] Setup-Wizard & Key-Management (`vgt_config.json`)
-    - [x] Health-Checks & System-Status
-- [x] **VGT Interface (Next.js 15)**
-    - [x] Sovereign Glassmorphism UI
-    - [x] Terminal-Style Chat Console
-    - [x] Dynamic Model Picker
-    - [x] Tool-Approval Cards (Human-in-the-Loop Security)
-- [x] **VGT Nexus (Memory V1)**
-    - [x] `fastembed` Integration für lokale Vektorisierung
-    - [x] Semantic Search & Recall Skills
-- [x] **Deployment**
-    - [x] Docker & Docker Compose Orchestration
-    - [x] Distroless Security Container (API)
+Quelle der Wahrheit für Details: [`README.md`](README.md) (V5-Changelog),
+[`GITHUB_UPLOAD_CHECKLIST.md`](GITHUB_UPLOAD_CHECKLIST.md) (Update-Gate),
+[`README_DEPLOY.md`](README_DEPLOY.md) (Release-Protokoll).
 
 ---
 
-## 🟡 PHASE II: BRIDGE & EXPANSION (Aktueller Fokus)
-*Ziel: Vernetzung des Kerns mit der Außenwelt und Härtung der Kanäle.*
+## PHASE V5-A — Abgeschlossen (im aktuellen Runtime enthalten)
 
-- [x] **Polyglot Bridge Architecture (Node.js)**
-    - [x] Basis-Connector Struktur (WhatsApp, Telegram, Discord, Signal)
-    - [ ] [cite_start]**Hardening:** Message Queue Implementierung (Redis/SQLite) gegen Datenverlust [cite: 6]
-    - [ ] **Stabilisierung:** Reconnect-Logik für WhatsApp (Baileys) optimieren
-- [ ] **Security Guard V2 (Diamond Standard)**
-    - [x] Regex-Scanning für Shell-Injections (Basis)
-    - [ ] **Upgrade:** Strikter AST-Parser für Commands statt Regex
-    - [ ] **Upgrade:** Whitelist-Mode für Filesystem-Zugriffe
-- [ ] **Performance Optimization**
-    - [ ] [cite_start]Async I/O für Nexus Memory (Non-blocking Writes) [cite: 53]
-    - [ ] Caching Layer für häufige Embeddings
+### Sovereign Runtime
 
----
+- [x] Go 1.26.11 + Wails 2.15.0 Desktop-Runtime, lokale Assets, **kein CDN**
+- [x] Server-Modus mit Auth/CSRF/Setup-Token und derselben Security-Policy
+- [x] Lokaler Workspace, DPAPI-Vault, AES-256-GCM, gehashte Audit-Kette
+- [x] Kanonisches Test-Gate (`scripts/test_all.ps1`) und Release-Verifikation
 
-## 🟠 PHASE III: COGNITIVE AUTONOMY (The Agentic Shift)
-*Ziel: Übergang vom reaktiven Chatbot zum proaktiven Agenten.*
+### Intelligence & Lagebild
 
-> "Ein echter Assistent wartet nicht auf jeden Klick, sondern löst Aufgaben eigenständig."
+- [x] Global Watch: Feed/Risiko/Hazard, free Float-Panels, Resize/Collapse/Persistenz,
+      Tastaturbedienung, Mobile-Clamp
+- [x] Shadow OSINT: Store/Collect/Validate/Query/Provenance/Export, Dossier-Archiv
+- [x] 3D-Live-Globus (Cesium 1.122 lokal) mit **same-origin Workern** statt blockierter
+      `blob:`-Worker; pixel-verifiziert (GW 100 % non-black, Erdton 82,3 %)
+- [x] Sichtbarer 2D-Fallback bei fehlendem WebGL (GW + Shadow), Banner/Grund/Retry
+- [x] Weltraum-Dashboard: NOAA SWPC, GFZ, Kyoto, **IKI RAS (RU)**, **NCSW/CMA (CN)** —
+      live verifiziert, ehrliche Zustände statt Fake-Daten
 
-- [ ] **The Orchestrator Loop**
-    - Erweiterung der `InferenceEngine` um Planungs-Kapazität (Chain-of-Thought).
-    - Automatische Zerlegung von High-Level-Intents (z.B. "Setup Project") in atomare Schritte (Mkdir -> Git Init -> Readme).
-- [ ] **Proaktive Hintergrund-Prozesse (Rust)**
-    - Implementierung eines File-Watchers.
-    - Trigger-System: Aethel agiert bei Dateiänderungen oder System-Events selbstständig ("Initiative Protocol").
-- [ ] **Complex Task Execution**
-    - Multi-Step Tool Chaining (Output von Tool A = Input für Tool B).
-    - Error-Self-Correction (Wenn ein Command fehlschlägt, versucht Aethel eine Alternative).
+### Agenten & Automation
 
----
+- [x] DSH-artiger Plan-Mode inkl. durablem Store, Review-API/UI und **Auto-Resume**
+      (exactly-once, Crash-Recovery)
+- [x] VGT Code: Repo-Kontext, Plan-vor-Edits-Disziplin, Build/Test-Verifikations-Gate,
+      PLAN/VERIFY/DIFF-Status-UI
+- [x] Permission-Leases, Fail-closed-Guard, Exec-Allowlist, Git-Preamble
+- [x] Tool-/Skill-Orchestrierung mit sichtbaren Fehlerzuständen
 
-## 🔵 PHASE IV: SOVEREIGN IDENTITY ("User DNA")
-*Ziel: Personalisierung und tiefes Verständnis des Operators.*
+### Security
 
-> "Aethel speichert nicht nur Fakten, sondern lernt deine Arbeitsweise."
+- [x] VGT-100 R5: **56 PASS / 5 FAIL / 19 NOT_TESTED / 1 BLOCKED / 19 N/A**
+- [x] Server-Erstübernahme, Fail-open, Audit-Rotation, Lease-/Mode-Audit, Modell-SHA,
+      Secret-Rotation, kanonische SSRF-Grenze, strikte CSP
+- [x] Unabhängige SAST (gosec): **0 HIGH** / 96 triagierte MEDIUM
+- [x] Deterministische CycloneDX-SBOM, Manifest-/Checksummen-Verifikation
 
-- [ ] **Nexus Store V2: Identity Layer**
-    - Neue Speicherkategorie für `user_preferences`, `coding_style`, `design_choices`.
-    - Automatisches Tagging von Präferenzen aus Konversationen.
-- [ ] **Context Injection**
-    - Dynamisches Pre-Prompting basierend auf dem aktuellen Projekt-Kontext.
-    - "Working Memory" vs. "Long Term Memory" Trennung.
+### Performance & Qualität
 
----
-
-## 🟣 PHASE V: VOICE & SENSES (Hardware Level)
-*Ziel: Natürliche Interaktion ohne Cloud-Abhängigkeit.*
-
-> "2026 ist das Jahr, in dem lokale Sprachmodelle so effizient sind, dass sie keine 10.000€ Workstation mehr brauchen."
-
-- [ ] **Sovereign Audio Stack (Docker Container)**
-    - Integration in das `vgt_neural_net`.
-- [ ] **Local STT (Speech-to-Text)**
-    - Integration von `Whisper` (via Rust Bindings / `burn` Framework).
-    - Zero-Latency Voice Activation.
-- [ ] **Local TTS (Text-to-Speech)**
-    - Implementierung von `Piper` oder `Bark` für natürliche, deutsche Stimmausgabe.
-    - Realtime-Streaming von Audio-Chunks an das Frontend.
+- [x] Boot-Splash-Totzeit entfernt; Blank-Viewport-/Motion-Opacity-Bug (`style.css`/Voices `[]`/non-blocking Init) behoben — alle 19 Views live verifiziert
+- [x] 5-Sprachen-Onboarding-Wizard (`de`/`en`/`es`/`fr`/`ru`) mit Einsatzprofilen & persistierter Sidebar-View-Sichtbarkeit (`/v1/settings/preferences`)
+- [x] Lokale LLMs erweitert: Ollama `/api/show`-Capability-Probing + lokaler OpenAI-kompatibler Endpunkt (`local-openai/`)
+- [x] Policy-gegateter lokaler MCP-Stdio-Client (`go-aethel/mcp/`, `CapMCPExec`, `PolicyEngine`)
+- [x] Anti-Rollback (SemVer + High-Water-Mark) & Manifest-TTL (`VGT-025`) im signierten Ed25519-Updater (`system/release_service.go`)
+- [x] 500-Zeilen-Regel vollständig für alle Go-, JS- und modular gesplitteten CSS-Dateien (inkl. Import-Graph- & Static-Contract-Tests)
+- [x] A11y-Schicht (Focus-Trap, Escape, Live-Regions, Skip-Link, Tastatur)
+- [x] QA-Harnesse (Mock-Multi-Viewport, Server-E2E, Globe3D-Pixel, Perf)
 
 ---
 
-## ⚪ PHASE VI: TOTAL LOCAL INDEPENDENCE
-*Ziel: Abkopplung von externen Inferenz-APIs (Groq).*
+## PHASE V5-B — Offen bis zum GitHub-/Binary-Release
 
-- [ ] **Local LLM Inference**
-    - Integration von `llama.cpp` oder `vllm` Bindings in den Rust Core.
-    - Support für Llama 3 (8B), Phi-3 oder Mistral direkt auf Consumer GPUs.
-- [ ] **Hybrid-Modus**
-    - Intelligentes Routing: Kleine Aufgaben -> Lokal (Kostenlos), Komplexe Logik -> Groq/Cloud.
+- [ ] GitHub-Remote konfigurieren + Push-Rechte (aktuell **kein Remote**)
+- [ ] Erster grüner CI-Lauf auf GitHub Actions (`ci.yml` staged jetzt die DLLs)
+- [ ] Entscheidung: Source-Update vs. signierter Binary-Release
+- [ ] Code-Signing-Zertifikat + Secrets (`WINDOWS_CERTIFICATE_*`) für den Release-Workflow
+- [ ] OS-Egress-/Sandbox-Blocker (B3/B4) schließen **oder** Risiko dokumentiert akzeptieren
+- [ ] Echte Provider-IMAP/SMTP- und Live-Modell-Tests mit Credentials (B10/B11)
+- [ ] Vollständiger QA-Vollauf in ruhiger Umgebung (lokal zuletzt durch Umgebung hängen
+      geblieben; Subset-/Spezial-Harnesse grün)
+- [ ] Tag `aethel-v5.0.0-beta.1` erst nach grünem CI und Release-Entscheidung
+- [ ] GitHub-Release-Notes aus dem V5-Changelog, SBOM/Checksums anhängen
 
 ---
 
-**LEGENDE:**
-- [x] **FERTIG (Deployed/Stable)**
-- [ ] **GEPLANT (Backlog/Design Phase)**
-- [~] **IN ARBEIT (Active Development)**
+## PHASE V5-C — Danach
 
-*Generated by VisionGaiaTechnology Intelligence System*
+- [ ] Vollständiger Signed-Update-Server & Key-Rotation-Prozess auf Produktiv-Host
+- [ ] Prozess-Sandbox (AppContainer / separate OS-Isolation) und OS-Egress-Durchsetzung (VGT-042/044)
+- [ ] Screenreader-/Cross-Browser-/Nicht-Windows-Nachweise (VGT-076/090)
+- [ ] Modell-/Key-Provenance im Live-Betrieb und Key-Rotation
+- [ ] Weitere Global-Watch-/Shadow-Ausbaustufen und Space-Datenvisualisierung
+- [ ] Performance-Langzeitmessung (Memory/GC, echte GPU-Present-Latenz)
+
+---
+
+**LEGENDE**
+
+- `[x]` im ausgelieferten V5-Runtime vorhanden und belegt
+- `[ ]` offen / Backlog
+- Release-Status: **NO-GO für öffentliche Binär-Auslieferung** bis Signatur- und
+  Egress-/Sandbox-Entscheidung; interne Nutzung nur mit dokumentierter Risikoakzeptanz.

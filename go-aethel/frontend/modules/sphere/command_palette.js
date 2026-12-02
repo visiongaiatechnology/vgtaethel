@@ -84,6 +84,169 @@ export function openCommandPalette() {
 
     let selectedIndex = 0;
     let currentItems = [];
+    let backendCommands = [];
+    let commandsLoaded = false;
+    let lastQuery = '';
+
+    /**
+     * Load the backend command set once per palette instance.
+     *
+     * The palette used to be a client-only list plus a free-text chat handoff. Deterministic
+     * actions (create a document, start a research project) belong to the Sphere command router,
+     * so they run the same validated service an agent call would, not a second implementation
+     * that happens to look identical.
+     */
+    async function loadBackendCommands() {
+        try {
+            const res = await fetch(`${state.API_BASE}/v1/sphere/commands`);
+            if (!res.ok) return;
+            const data = await res.json();
+            backendCommands = Array.isArray(data.commands) ? data.commands : [];
+            commandsLoaded = true;
+            if (paletteModalEl && paletteModalEl.isConnected) {
+                await renderItems(lastQuery);
+            }
+        } catch (err) {
+            // A palette without backend commands still opens apps and searches; the failure is
+            // not silent because the footer names it below.
+            console.warn('Sphere command list unavailable:', err);
+        }
+    }
+
+    function commandNeedsForm(command) {
+        return Array.isArray(command.params) && command.params.length > 0;
+    }
+
+    async function executeBackendCommand(command, params) {
+        const res = await fetch(`${state.API_BASE}/v1/sphere/commands`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ command_id: command.id, actor: 'OPERATOR', params })
+        });
+        let payload = {};
+        try {
+            payload = await res.json();
+        } catch (err) {
+            payload = {};
+        }
+        if (!res.ok) {
+            throw new Error(payload.message || payload.error || `Befehl fehlgeschlagen (${res.status})`);
+        }
+        return payload.command || {};
+    }
+
+    /**
+     * Render the parameter form for one command inside the palette.
+     *
+     * The form collects only what the router declared, so a command that gains a parameter
+     * appears here without a second change in the frontend.
+     */
+    function showCommandForm(command, query) {
+        list.replaceChildren();
+        currentItems = [];
+
+        const heading = document.createElement('div');
+        heading.style.cssText = 'padding:6px 12px; font-size:11px; color:var(--vgt-text-dim);';
+        heading.textContent = command.description || command.title;
+        list.appendChild(heading);
+
+        const inputs = {};
+        for (const param of command.params || []) {
+            const row = document.createElement('label');
+            row.style.cssText = 'display:flex; flex-direction:column; gap:4px; padding:6px 12px; font-size:11px; color:var(--vgt-cyan);';
+
+            const label = document.createElement('span');
+            label.textContent = `${param.name}${param.required ? ' *' : ''}${param.description ? ' — ' + param.description : ''}`;
+
+            const field = document.createElement('input');
+            field.type = 'text';
+            field.value = param.default || '';
+            field.style.cssText = 'background:rgba(0,0,0,0.4); border:1px solid rgba(0,240,255,0.25); border-radius:6px; color:#fff; padding:6px 8px; font-family:var(--font-mono); font-size:12px;';
+
+            row.append(label, field);
+            list.appendChild(row);
+            inputs[param.name] = { field, param };
+        }
+
+        const status = document.createElement('div');
+        status.style.cssText = 'padding:4px 12px 10px; font-size:11px; color:var(--vgt-text-dim); min-height:16px;';
+
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex; gap:8px; padding:0 12px 12px;';
+
+        const runButton = document.createElement('button');
+        runButton.type = 'button';
+        runButton.textContent = 'Ausführen (↵)';
+        runButton.style.cssText = 'cursor:pointer; background:rgba(0,240,255,0.12); border:1px solid var(--vgt-cyan); color:var(--vgt-cyan); border-radius:6px; padding:6px 12px; font-family:var(--font-mono); font-size:11px;';
+
+        const backButton = document.createElement('button');
+        backButton.type = 'button';
+        backButton.textContent = 'Zurück (ESC)';
+        backButton.style.cssText = 'cursor:pointer; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.12); color:var(--vgt-text-dim); border-radius:6px; padding:6px 12px; font-family:var(--font-mono); font-size:11px;';
+
+        actions.append(runButton, backButton);
+        list.append(status);
+
+        const run = async () => {
+            const params = {};
+            for (const [name, entry] of Object.entries(inputs)) {
+                const value = entry.field.value.trim();
+                if (!value && entry.param.required) {
+                    status.textContent = `Pflichtfeld fehlt: ${name}`;
+                    status.style.color = 'var(--vgt-red, #ff5c7a)';
+                    entry.field.focus();
+                    return;
+                }
+                if (value) params[name] = value;
+            }
+
+            runButton.disabled = true;
+            runButton.style.opacity = '0.5';
+            status.style.color = 'var(--vgt-text-dim)';
+            status.textContent = 'Wird ausgeführt...';
+            try {
+                const result = await executeBackendCommand(command, params);
+                status.style.color = 'var(--vgt-cyan)';
+                status.textContent = `✓ ${result.message || 'Ausgeführt'}`;
+                if (typeof window.showAethelToast === 'function') {
+                    window.showAethelToast(`${command.title}: ${result.message || 'Ausgeführt'}`, 'success');
+                }
+                setTimeout(() => {
+                    if (paletteModalEl) paletteModalEl.remove();
+                    if (result.app_id && typeof window.openSphereApp === 'function') {
+                        window.openSphereApp(result.app_id);
+                    }
+                }, 500);
+            } catch (error) {
+                runButton.disabled = false;
+                runButton.style.opacity = '1';
+                status.style.color = 'var(--vgt-red, #ff5c7a)';
+                status.textContent = error.message;
+            }
+        };
+
+        runButton.addEventListener('click', () => { void run(); });
+        backButton.addEventListener('click', () => { void renderItems(query); });
+
+        // Enter inside a parameter field runs the command; Escape returns to the list. The
+        // palette-wide handler below stays untouched and only sees the top input, so the form
+        // owns the keyboard while it is open.
+        for (const entry of Object.values(inputs)) {
+            entry.field.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    void run();
+                } else if (event.key === 'Escape') {
+                    event.stopPropagation();
+                    void renderItems(query);
+                }
+            });
+        }
+
+        list.appendChild(actions);
+        const first = Object.values(inputs)[0];
+        if (first) first.field.focus();
+    }
 
     const defaultActions = [
         { id: 'app_dashboard', title: 'Personal Operations Dashboard öffnen', category: 'APP', icon: '◫', action: () => window.openSphereApp('dashboard') },
@@ -100,6 +263,7 @@ export function openCommandPalette() {
     async function renderItems(query) {
         list.replaceChildren();
         currentItems = [];
+        lastQuery = query || '';
 
         const q = (query || '').toLowerCase().trim();
 
@@ -128,7 +292,45 @@ export function openCommandPalette() {
             }
         }
 
-        // 3. Search Objects from backend if query length >= 2
+        // 3. Backend commands from the Sphere command router (SPH-014).
+        // These are the actions that persist something. They are listed with the same
+        // parameters the router validates, so the palette cannot drift from the service.
+        for (const command of backendCommands) {
+            const haystack = `${command.title} ${command.description || ''} ${command.id}`.toLowerCase();
+            if (q && !haystack.includes(q)) continue;
+            currentItems.push({
+                id: `cmd_${command.id}`,
+                title: command.title,
+                category: 'BEFEHL',
+                icon: '\u2699',
+                command,
+                // A parameterised command keeps the palette open: its form lives inside it.
+                // The generic row handlers below remove the modal before running an action,
+                // which would detach the form that is about to be built.
+                keepOpen: commandNeedsForm(command),
+                action: () => {
+                    if (commandNeedsForm(command)) {
+                        showCommandForm(command, query);
+                        return;
+                    }
+                    paletteModalEl.remove();
+                    void executeBackendCommand(command, {}).then((result) => {
+                        if (typeof window.showAethelToast === 'function') {
+                            window.showAethelToast(`${command.title}: ${result.message || 'Ausgeführt'}`, 'success');
+                        }
+                        if (result.app_id && typeof window.openSphereApp === 'function') {
+                            window.openSphereApp(result.app_id);
+                        }
+                    }).catch((error) => {
+                        if (typeof window.showAethelToast === 'function') {
+                            window.showAethelToast(error.message, 'error');
+                        }
+                    });
+                }
+            });
+        }
+
+        // 4. Search Objects from backend if query length >= 2
         if (q.length >= 2) {
             try {
                 const res = await fetch(`${state.API_BASE}/v1/sphere/search?q=${encodeURIComponent(q)}`);
@@ -186,7 +388,7 @@ export function openCommandPalette() {
             });
 
             row.addEventListener('click', () => {
-                paletteModalEl.remove();
+                if (!item.keepOpen) paletteModalEl.remove();
                 item.action();
             });
 
@@ -225,9 +427,10 @@ export function openCommandPalette() {
             }
         } else if (e.key === 'Enter') {
             e.preventDefault();
-            if (currentItems[selectedIndex]) {
-                paletteModalEl.remove();
-                currentItems[selectedIndex].action();
+            const item = currentItems[selectedIndex];
+            if (item) {
+                if (!item.keepOpen) paletteModalEl.remove();
+                item.action();
             }
         }
     });
@@ -237,4 +440,5 @@ export function openCommandPalette() {
     });
 
     void renderItems('');
+    void loadBackendCommands();
 }

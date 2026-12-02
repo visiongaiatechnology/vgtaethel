@@ -4,6 +4,10 @@
 
 import { state } from '../../state.js';
 
+// One spelling of the kernel task endpoint. This app used to call /v1/tasks/, which is
+// not registered anywhere — both requests 404'd while the UI implied local execution.
+const KERNEL_TASKS_PATH = '/v1/kernel/tasks/';
+
 export function renderTerminalApp(body) {
     if (!body) return;
     body.replaceChildren();
@@ -34,13 +38,13 @@ export function renderTerminalApp(body) {
 
     const termStatus = document.createElement('span');
     termStatus.style.cssText = 'font-size:9px; color:var(--vgt-text-dim);';
-    termStatus.textContent = 'READY // LOCAL HOST UPLINK';
+    termStatus.textContent = 'READY // KERNEL TASK UPLINK';
 
     controls.append(btnGroup, termStatus);
 
     const termOutput = document.createElement('div');
     termOutput.style.cssText = 'flex:1; overflow-y:auto; padding:10px; background:rgba(0,0,0,0.6); border:1px solid rgba(255,255,255,0.08); border-radius:6px; font-size:11px; color:#39ff14; line-height:1.4; white-space:pre-wrap;';
-    termOutput.textContent = 'Aethel Autonomous Exec Engine. Type command or choose query...\n';
+    termOutput.textContent = 'Aethel Kernel Task Console. Eingaben werden als Aufgabe an den Task-Engine übergeben, nicht als Shell-Befehl ausgeführt.\n';
 
     const inputRow = document.createElement('div');
     inputRow.style.cssText = 'display:flex; align-items:center; gap:6px; background:rgba(0,0,0,0.4); padding:4px 8px; border-radius:4px; border:1px solid rgba(255,255,255,0.1);';
@@ -51,7 +55,7 @@ export function renderTerminalApp(body) {
 
     const termInput = document.createElement('input');
     termInput.type = 'text';
-    termInput.placeholder = 'Execute command in shell...';
+    termInput.placeholder = 'Auftrag an Aethel senden…';
     termInput.style.cssText = 'flex:1; background:none; border:none; color:#fff; font-family:var(--font-mono); font-size:11px; outline:none;';
 
     const runBtn = document.createElement('button');
@@ -84,9 +88,9 @@ export function renderTerminalApp(body) {
             return;
         }
 
-        termStatus.textContent = 'EXECUTING...';
+        termStatus.textContent = 'REGISTRIERE AUFGABE…';
         try {
-            const res = await fetch(`${state.API_BASE}/v1/tasks/`, {
+            const res = await fetch(`${state.API_BASE}${KERNEL_TASKS_PATH}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ text: cmd, objective: cmd })
@@ -95,9 +99,9 @@ export function renderTerminalApp(body) {
             const task = await res.json();
             print(`Task registriert: ${task.id}`, 'var(--vgt-green)');
         } catch (err) {
-            print(`Ausführungsfehler: ${err.message}`, 'var(--vgt-red)');
+            print(`Task-Annahme fehlgeschlagen: ${err.message}`, 'var(--vgt-red)');
         } finally {
-            termStatus.textContent = 'READY // LOCAL HOST UPLINK';
+            termStatus.textContent = 'READY // KERNEL TASK UPLINK';
         }
     }
 
@@ -111,15 +115,14 @@ export function renderTerminalApp(body) {
 
     btnTasks.addEventListener('click', async () => {
         try {
-            const res = await fetch(`${state.API_BASE}/v1/tasks/`);
-            if (res.ok) {
-                const list = await res.json();
-                print('=== RUNNING SYSTEM TASKS ===', 'var(--vgt-cyan)');
-                if (list.length === 0) print('Keine aktiven Hintergrund-Tasks.', '#fff');
-                else list.forEach(t => print(`[${t.id || 'TASK'}] ${t.text} (${t.status || 'running'})`, '#fff'));
-            }
+            const res = await fetch(`${state.API_BASE}${KERNEL_TASKS_PATH}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const list = await res.json();
+            print('=== SYSTEM TASKS ===', 'var(--vgt-cyan)');
+            if (list.length === 0) print('Keine registrierten Hintergrund-Tasks.', '#fff');
+            else list.forEach(t => print(`[${t.id || 'TASK'}] ${t.text} (${t.status || 'pending'})`, '#fff'));
         } catch (e) {
-            print(`Fehler: ${e.message}`, 'var(--vgt-red)');
+            print(`Task-Liste nicht verfügbar: ${e.message}`, 'var(--vgt-red)');
         }
     });
 

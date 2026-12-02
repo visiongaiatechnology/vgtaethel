@@ -1,0 +1,267 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   VGT AETHEL — AGENTEN-ROSTER
+   ═══════════════════════════════════════════════════════════════════════════
+
+   Who is working, and who worked on the run in view.
+
+   COMPOSITION. This is a sibling of the run plan panel and follows its geometry
+   exactly — a bounded strip in the chat column, not a floating card. It sits above the
+   composer because it describes the run that composer is driving. It was previously
+   appended as a fourth flex child of the whole view, which pushed it below the composer
+   and squeezed it into a clipped strip; that is what made it read as broken.
+
+   EMPTY STATE. When nothing is running and no run is in view, the panel removes itself
+   from the layout entirely rather than holding space with an apology. Reserved space for
+   information that does not exist is how a layout starts to feel dead.
+
+   REGISTER. The panel is chrome: identifiers and state are monospace and tracked, the
+   objective line is prose and set as prose. State is carried by a word first and a rail
+   second, so the roster survives grayscale.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.agent-team-panel {
+    display: grid;
+    gap: 9px;
+    flex: 0 0 auto;
+    margin: 10px 18px 0;
+    padding: 11px 14px 12px;
+    border: 1px solid rgba(0, 240, 255, 0.2);
+    border-radius: 10px;
+    background: linear-gradient(120deg, rgba(0, 240, 255, 0.055), rgba(157, 78, 221, 0.025));
+    box-shadow: inset 0 1px rgba(255, 255, 255, 0.035);
+    font-family: var(--a-font-tech);
+    max-height: 34vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+/* No run and no worker is a state, not a message. The panel leaves. */
+.agent-team-panel.hidden,
+.agent-team-panel[data-state="empty"] {
+    display: none;
+}
+
+.agent-team-panel[data-state="loading"] {
+    opacity: 0.55;
+}
+
+/* ── header ──────────────────────────────────────────────────────────────── */
+
+.agent-team-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.agent-team-title {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    color: var(--a-cyan);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+}
+
+/* The count is the headline fact of this panel, so it is the one element allowed to be
+   brighter than the label it belongs to. */
+.agent-team-count {
+    color: var(--a-text);
+    letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums;
+}
+
+.agent-team-toggle {
+    border: 0;
+    background: transparent;
+    color: var(--a-text-dim);
+    padding: 5px 7px;
+    font: 700 8px var(--a-font-tech);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: color 120ms ease;
+}
+
+.agent-team-toggle:hover {
+    color: var(--a-cyan);
+}
+
+.agent-team-toggle:focus-visible {
+    color: var(--a-cyan);
+    outline: 1px solid rgba(0, 240, 255, 0.22);
+    border-radius: 5px;
+}
+
+/* Collapsed keeps the header and drops the roster. The count stays visible, so collapsing
+   never hides the fact that work is running. */
+.agent-team-panel[data-collapsed="true"] .agent-team-body {
+    display: none;
+}
+
+.agent-team-body {
+    display: grid;
+    gap: 9px;
+}
+
+/* ── zones ───────────────────────────────────────────────────────────────── */
+
+.agent-team-zone + .agent-team-zone {
+    margin-top: 3px;
+    padding-top: 9px;
+    border-top: 1px solid rgba(120, 190, 214, 0.1);
+}
+
+.agent-team-zone-title {
+    margin: 0 0 6px;
+    color: var(--a-text-micro);
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+}
+
+.agent-team-summary {
+    margin: 0 0 7px;
+    color: var(--a-text-dim);
+    font-size: 9px;
+    letter-spacing: 0.03em;
+    font-variant-numeric: tabular-nums;
+}
+
+.agent-team-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 4px;
+}
+
+/* ── rows ────────────────────────────────────────────────────────────────── */
+
+.agent-team-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: 3px minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0 9px;
+    padding: 6px 0 6px 0;
+}
+
+/* The tone rail. Two pixels on the leading edge reads as a status marker rather than as
+   decoration, and it is never the only signal — the state word is always rendered. */
+.agent-team-row::before {
+    content: "";
+    grid-row: 1 / span 3;
+    align-self: stretch;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--row-tone, var(--a-text-micro));
+    opacity: 0.5;
+}
+
+.agent-team-row[data-tone="active"]::before {
+    opacity: 1;
+    animation: agent-team-pulse 1.9s ease-in-out infinite;
+}
+
+.agent-team-row[data-tone="done"]::before { opacity: 0.85; }
+.agent-team-row[data-tone="attention"]::before { opacity: 1; }
+.agent-team-row[data-tone="fault"]::before { opacity: 1; }
+
+@keyframes agent-team-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+}
+
+.agent-team-row-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+}
+
+.agent-team-name {
+    color: var(--a-text);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.agent-team-state {
+    color: var(--row-tone, var(--a-text-micro));
+    font-size: 8px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+/* The objective is a sentence a model wrote and is read as one: sans, tight tracking,
+   bounded measure. This is the only prose in the panel. */
+.agent-team-objective {
+    grid-column: 2;
+    margin: 3px 0 0;
+    max-width: 88ch;
+    color: var(--a-text-soft);
+    font-family: var(--a-font-ui);
+    font-size: 10.5px;
+    line-height: 1.5;
+    letter-spacing: -0.004em;
+    overflow-wrap: anywhere;
+}
+
+.agent-team-facts {
+    grid-column: 2;
+    margin: 3px 0 0;
+    color: var(--a-text-micro);
+    font-size: 8.5px;
+    letter-spacing: 0.03em;
+    font-variant-numeric: tabular-nums;
+}
+
+.agent-team-open {
+    grid-column: 3;
+    grid-row: 1;
+    align-self: center;
+    padding: 3px 7px;
+    border: 1px solid rgba(120, 190, 214, 0.18);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--a-text-dim);
+    font: 700 7.5px var(--a-font-tech);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color 120ms ease, border-color 120ms ease;
+}
+
+.agent-team-open:hover {
+    color: var(--a-cyan);
+    border-color: rgba(0, 240, 255, 0.32);
+}
+
+.agent-team-open:focus-visible {
+    outline: 2px solid var(--a-cyan);
+    outline-offset: 2px;
+}
+
+/* Motion here explains an ongoing process, so it goes first when motion is reduced. */
+@media (prefers-reduced-motion: reduce) {
+    .agent-team-row[data-tone="active"]::before { animation: none; }
+    .agent-team-toggle, .agent-team-open { transition: none; }
+}
+
+/* Narrow layouts tighten the measure; the structure is already a single column, so there
+   is nothing to recompose. */
+@media (max-width: 720px) {
+    .agent-team-panel { margin: 8px 12px 0; max-height: 40vh; }
+    .agent-team-objective { max-width: none; }
+    .agent-team-row { grid-template-columns: 3px minmax(0, 1fr); }
+    .agent-team-open { grid-column: 2; grid-row: auto; justify-self: start; margin-top: 4px; }
+}

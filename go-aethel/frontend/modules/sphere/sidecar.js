@@ -20,7 +20,7 @@ export function setupAethelSidecar() {
     sidecarContainer = document.createElement('aside');
     sidecarContainer.id = 'sphere-sidecar-drawer';
     sidecarContainer.className = 'sphere-sidecar-drawer glass-card font-mono';
-    sidecarContainer.style.cssText = 'position:absolute; right:14px; top:14px; bottom:84px; width:300px; z-index:85; background:rgba(6,12,24,0.92); backdrop-filter:blur(20px); border:1px solid rgba(0,240,255,0.25); border-radius:14px; display:flex; flex-direction:column; box-shadow:0 0 40px rgba(0,0,0,0.6); transition:all 0.3s cubic-bezier(0.16, 1, 0.3, 1); pointer-events:auto;';
+    sidecarContainer.style.cssText = 'position:absolute; right:14px; top:14px; bottom:84px; width:300px; z-index:85; background:linear-gradient(155deg, rgba(8,16,32,0.94), rgba(4,9,20,0.96)); border:1px solid rgba(0,240,255,0.25); border-radius:14px; display:flex; flex-direction:column; box-shadow:0 16px 36px rgba(0,0,0,0.55); transition:transform 0.25s ease, opacity 0.25s ease; pointer-events:auto;';
 
     // Header
     const header = document.createElement('header');

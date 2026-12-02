@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"go-aethel/agent"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -153,10 +154,11 @@ func handleOSINTBriefing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	modelID := modelReq.ModelID
+	modelID := strings.TrimSpace(modelReq.ModelID)
 	if modelID == "" {
-		// Use state model if possible, or fallback
-		modelID = "openai/gpt-oss-120b"
+		// No vendor assumption: resolve against the providers the operator
+		// actually configured.
+		modelID = agent.ResolveRuntimeModel("", false, false)
 	}
 
 	customSys := resolveBriefingPrompt(modelReq.SystemPrompt)
@@ -276,7 +278,7 @@ Kennzeichne RAW-Beobachtungen, Schlussfolgerungen und bestätigte Aussagen einde
 
 	// Fallback mechanism: if primary model failed (e.g. 429 Quota Exceeded on OpenAI/ChatGPT), try alternative providers
 	if err != nil || strings.TrimSpace(briefing) == "" {
-		fallbackCandidates := []string{"openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.6-27b", "deepseek/deepseek-v4-flash"}
+		fallbackCandidates := []string{"openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "deepseek/deepseek-flash"}
 		for _, fbModel := range fallbackCandidates {
 			if fbModel == modelID {
 				continue

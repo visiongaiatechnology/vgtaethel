@@ -13,6 +13,8 @@ import (
 
 	"github.com/emersion/go-imap"
 	messageMail "github.com/emersion/go-message/mail"
+
+	"go-aethel/security"
 )
 
 type SpamAssessment struct {
@@ -43,44 +45,11 @@ func (s *Service) GetMessage(folder string, uid uint32) (StoredMessage, error) {
 	if !validMailboxName(folder) || uid == 0 {
 		return StoredMessage{}, errors.New("mail message request is invalid")
 	}
-	cfg, password, err := s.credentials()
+	cfg, flags, raw, err := s.fetchUIDBody(folder, uid, 5<<20)
 	if err != nil {
 		return StoredMessage{}, err
 	}
-	client, err := dialIMAP(cfg, password)
-	if err != nil {
-		return StoredMessage{}, err
-	}
-	defer client.Logout()
-	if _, err := client.Select(folder, true); err != nil {
-		return StoredMessage{}, errors.New("IMAP folder selection failed")
-	}
-	set := new(imap.SeqSet)
-	set.AddNum(uid)
-	section := &imap.BodySectionName{Peek: true}
-	channel := make(chan *imap.Message, 1)
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- client.UidFetch(set, []imap.FetchItem{imap.FetchEnvelope, imap.FetchFlags, imap.FetchUid, section.FetchItem()}, channel)
-	}()
-	var item *imap.Message
-	for candidate := range channel {
-		if candidate != nil {
-			item = candidate
-		}
-	}
-	if fetchErr := <-errCh; fetchErr != nil || item == nil {
-		return StoredMessage{}, errors.New("IMAP message fetch failed")
-	}
-	body := item.GetBody(section)
-	if body == nil {
-		return StoredMessage{}, errors.New("IMAP message body unavailable")
-	}
-	raw, err := io.ReadAll(io.LimitReader(body, 5<<20))
-	if err != nil {
-		return StoredMessage{}, errors.New("mail message could not be read")
-	}
-	message, err := parseStoredMessage(folder, item.Uid, item.Flags, raw)
+	message, err := parseStoredMessage(folder, uid, flags, raw)
 	if err != nil {
 		return StoredMessage{}, err
 	}
@@ -91,6 +60,55 @@ func (s *Service) GetMessage(folder string, uid uint32) (StoredMessage, error) {
 		return StoredMessage{}, errors.New("encrypted mail archive write failed")
 	}
 	return message, nil
+}
+
+// fetchUIDBody is the one IMAP fetch path for a single message body. GetMessage and the
+// attachment import both use it, so the connection, peek and read limit cannot drift.
+func (s *Service) fetchUIDBody(folder string, uid uint32, maxBytes int64) (Config, []string, []byte, error) {
+	cfg, password, err := s.credentials()
+	if err != nil {
+		return Config{}, nil, nil, err
+	}
+	client, err := dialIMAP(cfg, password)
+	if err != nil {
+		return Config{}, nil, nil, err
+	}
+	defer client.Logout()
+	if _, err := client.Select(folder, true); err != nil {
+		return Config{}, nil, nil, errors.New("IMAP folder selection failed")
+	}
+	set := new(imap.SeqSet)
+	set.AddNum(uid)
+	section := &imap.BodySectionName{Peek: true}
+	channel := make(chan *imap.Message, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		var fetchFault error
+		if fault := security.CaptureBackgroundFault("mailbox.uid_fetch", func() {
+			fetchFault = client.UidFetch(set, []imap.FetchItem{imap.FetchEnvelope, imap.FetchFlags, imap.FetchUid, section.FetchItem()}, channel)
+		}); fault != nil {
+			fetchFault = fault
+		}
+		errCh <- fetchFault
+	}()
+	var item *imap.Message
+	for candidate := range channel {
+		if candidate != nil {
+			item = candidate
+		}
+	}
+	if fetchErr := <-errCh; fetchErr != nil || item == nil {
+		return Config{}, nil, nil, errors.New("IMAP message fetch failed")
+	}
+	body := item.GetBody(section)
+	if body == nil {
+		return Config{}, nil, nil, errors.New("IMAP message body unavailable")
+	}
+	raw, err := io.ReadAll(io.LimitReader(body, maxBytes))
+	if err != nil {
+		return Config{}, nil, nil, errors.New("mail message could not be read")
+	}
+	return cfg, item.Flags, raw, nil
 }
 
 func parseStoredMessage(folder string, uid uint32, flags []string, raw []byte) (StoredMessage, error) {

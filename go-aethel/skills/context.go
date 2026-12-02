@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"errors"
 	"time"
 
 	"go-aethel/intelligence"
@@ -22,6 +23,20 @@ type skillsState struct {
 }
 
 var state *skillsState
+
+// recordFileChange reports a write to the diff panel.
+//
+// state and its RecordFileChange callback are both optional: they are wired during
+// boot. A write that happens before that — or in a runtime where the callback was
+// never supplied — must not panic. The file has already been written by the time this
+// is called, so raising here would discard a successful result and abort the agent
+// run, which is precisely the failure the operator reported.
+func recordFileChange(path string, added, removed int) {
+	if state == nil || state.RecordFileChange == nil {
+		return
+	}
+	state.RecordFileChange(path, added, removed)
+}
 
 func InitState(
 	intelSourcesRegistry *intelligence.IntelligenceSourceRegistry,
@@ -45,4 +60,25 @@ func InitState(
 		MountAllows:      mountAllowsFn,
 		RecordFileChange: recordFileChangeFn,
 	}
+}
+
+// addMount grants a workspace mount for a bounded duration.
+//
+// Mounting is a privileged operation, so an uninitialised runtime fails closed with
+// an error instead of dereferencing a nil callback. state.AddMount was called
+// unguarded from the mount skill, which would panic before the operator saw a
+// reason.
+func addMount(dir string, access security.MountAccess, duration time.Duration) error {
+	if state == nil || state.AddMount == nil {
+		return errors.New("mount authority is not available in this runtime")
+	}
+	return state.AddMount(dir, access, duration)
+}
+
+// getMounts lists the active mounts, tolerating an uninitialised runtime.
+func getMounts() []security.MountGrant {
+	if state == nil || state.GetMounts == nil {
+		return nil
+	}
+	return state.GetMounts()
 }

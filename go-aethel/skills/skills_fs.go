@@ -117,7 +117,7 @@ func (s *WriteFileSkill) Execute(args json.RawMessage) (string, error) {
 
 	// Compute and record line changes
 	added, removed := computeLineChanges(oldContent, input.Content)
-	state.RecordFileChange(safePath, added, removed)
+	recordFileChange(safePath, added, removed)
 
 	return fmt.Sprintf("Datei erfolgreich geschrieben: %s (+%d, -%d Zeilen) Snapshot: %s", input.Path, added, removed, snapshotID), nil
 }
@@ -233,7 +233,7 @@ func (s *ReplaceFileContentSkill) Execute(args json.RawMessage) (string, error) 
 
 	// Compute and record line changes
 	added, removed := computeLineChanges(oldContent, newContent)
-	state.RecordFileChange(safePath, added, removed)
+	recordFileChange(safePath, added, removed)
 
 	return fmt.Sprintf("Erfolgreich geändert in %s (+%d, -%d Zeilen) Snapshot: %s", filepath.Base(safePath), added, removed, snapshotID), nil
 }
@@ -327,7 +327,7 @@ func (s *MountFolderSkill) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"access":           map[string]interface{}{"type": "string", "enum": []string{"read"}},
 			"duration_minutes": map[string]interface{}{"type": "integer", "minimum": 1, "maximum": 60},
-			"path":             map[string]interface{}{"type": "string", "description": "Absoluter Pfad des Ordners, der eingehängt werden soll (z.B. 'C:\\Users\\Masterboard\\Documents')"},
+			"path":             map[string]interface{}{"type": "string", "description": "Absoluter Pfad des Ordners, der eingehängt werden soll (z.B. 'C:\\Users\\Operator\\Documents')"},
 		},
 		"required": []string{"path"},
 	}
@@ -362,7 +362,7 @@ func (s *MountFolderSkill) Execute(args json.RawMessage) (string, error) {
 	if duration > 10080 { // bis zu 7 Tage
 		duration = 10080
 	}
-	err = state.AddMount(input.Path, access, time.Duration(duration)*time.Minute)
+	err = addMount(input.Path, access, time.Duration(duration)*time.Minute)
 	if err != nil {
 		security.LogKernelActivity("MOUNT_FAILED", input.Path, "ERROR")
 		return "", fmt.Errorf("Fehler beim Speichern der Einhängung: %v", err)
@@ -371,7 +371,7 @@ func (s *MountFolderSkill) Execute(args json.RawMessage) (string, error) {
 	security.LogKernelActivity("MOUNT_FOLDER", input.Path, "SUCCESS")
 
 	// List currently mounted dirs
-	mounts := state.GetMounts()
+	mounts := getMounts()
 	var mountsList []string
 	for _, m := range mounts {
 		mountsList = append(mountsList, fmt.Sprintf("- %s (%s until %s)", m.Path, m.Access, m.ExpiresAt.Local().Format(time.RFC3339)))

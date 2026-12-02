@@ -27,12 +27,46 @@ jobs:
       run:
         working-directory: go-aethel
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go-aethel/go.mod
           cache-dependency-path: go-aethel/go.sum
           check-latest: true
+      - name: Ensure C toolchain for cgo
+        shell: pwsh
+        # The voice package uses cgo on Windows. GitHub's windows-2022 image is not guaranteed
+        # to carry MinGW; without it the build silently falls back to the voice stub.
+        run: |
+          if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) {
+            choco install mingw --no-progress -y
+          }
+          gcc --version
+      - name: Stage native voice runtime
+        shell: pwsh
+        # The Windows cgo voice tests load onnxruntime.dll / sherpa-onnx-*.dll. They sit beside
+        # the released EXE, but the test binaries run from their package directories, so the DLL
+        # directory must be on PATH for `go test`/`-race` to start. Same pinned module version as
+        # the release workflow.
+        run: |
+          $module = 'github.com/k2-fsa/sherpa-onnx-go-windows@v1.13.3'
+          go mod download $module
+          $moduleRoot = go list -m -f '{{.Dir}}' $module
+          if ([string]::IsNullOrWhiteSpace($moduleRoot) -or -not (Test-Path -LiteralPath $moduleRoot -PathType Container)) {
+            throw "Pinned native module is unavailable: $module"
+          }
+          $bin = Join-Path $PWD 'build\bin'
+          New-Item -ItemType Directory -Force -Path $bin | Out-Null
+          foreach ($file in @('onnxruntime.dll', 'sherpa-onnx-c-api.dll', 'sherpa-onnx-cxx-api.dll')) {
+            $source = Join-Path $moduleRoot $file
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Pinned native runtime is incomplete: $file" }
+            Copy-Item -LiteralPath $source -Destination (Join-Path $bin $file) -Force
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $bin -Encoding utf8
+      - name: Formatting
+        run: |
+          $unformatted = gofmt -l .
+          if ($unformatted) { $unformatted; throw "gofmt reports unformatted files" }
       - name: Unit and integration tests
         run: go test ./... -count=1
       - name: Race detector
@@ -56,3 +90,6 @@ jobs:
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
           govulncheck ./...
+      - name: SAST gate (gosec, zero HIGH)
+        shell: pwsh
+        run: .\scripts\run_gosec.ps1 -InstallIfMissing

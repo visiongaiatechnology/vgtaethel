@@ -1,0 +1,387 @@
+/* VGT AETHEL // UNIFIED MODERN DESIGN SYSTEM (2026) */
+
+:root {
+    /* Surfaces */
+    --vgt-bg: #03070f;
+    --vgt-bg-elevated: #0a101c;
+    --vgt-bg-gradient: radial-gradient(ellipse 120% 80% at 50% 0%, #0c1628 0%, #050a14 45%, #02040a 100%);
+    --vgt-glass: rgba(8, 14, 28, 0.72);
+    --vgt-glass-light: rgba(255, 255, 255, 0.03);
+    --vgt-border: rgba(140, 200, 255, 0.10);
+    --vgt-border-strong: rgba(0, 240, 255, 0.28);
+    --vgt-border-glow: rgba(0, 240, 255, 0.25);
+
+    /* Brand accents */
+    --vgt-cyan: #00e8ff;
+    --vgt-cyan-glow: rgba(0, 232, 255, 0.28);
+    --vgt-purple: #a78bfa;
+    --vgt-purple-glow: rgba(167, 139, 250, 0.28);
+    --vgt-green: #34d399;
+    --vgt-green-glow: rgba(52, 211, 153, 0.22);
+    --vgt-orange: #fb923c;
+    --vgt-orange-glow: rgba(251, 146, 60, 0.22);
+    --vgt-red: #f43f5e;
+    --vgt-red-glow: rgba(244, 63, 94, 0.25);
+
+    /* Hazard palette (globe + legend) */
+    --hz-green: #34d399;
+    --hz-orange: #fb923c;
+    --hz-red: #f43f5e;
+
+    /* Text */
+    --vgt-text: #f1f5f9;
+    --vgt-text-dim: #94a3b8;
+    --vgt-text-dark: #64748b;
+    --vgt-text-muted: #475569;
+
+    /* Typography scale */
+    --font-mono: 'Cascadia Mono', 'SFMono-Regular', Consolas, 'JetBrains Mono', monospace;
+    --font-sans: 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    --text-xs: 0.6875rem;
+    --text-sm: 0.8125rem;
+    --text-base: 0.9375rem;
+    --text-lg: 1.125rem;
+    --text-xl: 1.375rem;
+    --leading-tight: 1.25;
+    --leading-body: 1.6;
+
+    /* Spacing & shape */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+    --space-8: 32px;
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --radius-xl: 20px;
+    --radius-pill: 999px;
+
+    /* Elevation */
+    --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
+    --shadow-md: 0 12px 36px rgba(0, 0, 0, 0.45);
+    --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.55);
+    --shadow-glow-cyan: 0 0 28px rgba(0, 232, 255, 0.12);
+
+    /* Controls */
+    --control-h: 36px;
+    --control-h-sm: 30px;
+    --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --ds-surface: var(--vgt-glass);
+    --ds-panel: linear-gradient(165deg, rgba(12, 20, 36, 0.96), rgba(6, 10, 20, 0.98));
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    background-color: var(--vgt-bg);
+    background-image: var(--vgt-bg-gradient);
+    color: var(--vgt-text);
+    font-family: var(--font-sans);
+    height: 100vh;
+    width: 100vw;
+    display: flex;
+    justify-content: stretch;
+    align-items: stretch;
+    overflow: hidden;
+    position: relative;
+}
+
+/* Grid background hidden - premium clean background instead */
+.grid-pattern {
+    display: none;
+}
+
+/* The runtime uses static gradients below. Large blurred and animated orbs
+   force continuous full-window compositing in WebView2, so they are disabled. */
+.glow-orb {
+    display: none;
+}
+
+.glow-orb.cyan {
+    width: 650px;
+    height: 650px;
+    background: radial-gradient(circle, var(--vgt-cyan) 0%, transparent 70%);
+    bottom: -150px;
+    right: -150px;
+}
+
+.glow-orb.orange {
+    width: 750px;
+    height: 750px;
+    background: radial-gradient(circle, var(--vgt-purple) 0%, transparent 70%);
+    top: -250px;
+    left: -250px;
+    animation-delay: 5s;
+}
+
+@keyframes moveOrbs {
+    0% { transform: translate(0, 0) scale(1) rotate(0deg); }
+    50% { transform: translate(100px, 60px) scale(1.15) rotate(90deg); }
+    100% { transform: translate(-30px, 100px) scale(0.9) rotate(180deg); }
+}
+
+/* Core Glassmorphism HUD Panels */
+.glass-card {
+    background: rgba(8, 10, 22, 0.88);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border: 1px solid var(--vgt-border);
+    border-radius: 16px;
+    box-shadow: 
+        inset 0 1px 0px 0px rgba(255, 255, 255, 0.05),
+        0 15px 45px rgba(0, 0, 0, 0.55);
+    transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+    position: relative;
+}
+
+.glass-card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 16px;
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.03), transparent 60%);
+    pointer-events: none;
+    z-index: 1;
+}
+
+.glass-card:hover {
+    border-color: rgba(0, 240, 255, 0.25);
+    box-shadow: 
+        inset 0 1px 0px 0px rgba(255, 255, 255, 0.08),
+        0 20px 50px rgba(0, 240, 255, 0.03);
+}
+
+/* Setup Wizard Modal — full-viewport scrim. A 25px backdrop blur over the whole
+   window is one of the most expensive glass effects in the shell; the scrim's own
+   layered gradient carries the depth and the dialog card keeps its frosted blur. */
+.modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: radial-gradient(ellipse 130% 90% at 50% 0%, rgba(6, 16, 28, 0.82), rgba(3, 2, 9, 0.92));
+    backdrop-filter: none;
+    z-index: 100;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    transition: opacity 0.5s ease;
+}
+
+.modal-overlay.hidden {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.setup-card {
+    width: 100%;
+    max-width: 440px;
+    padding: 40px;
+    text-align: center;
+    border: 1px solid rgba(0, 240, 255, 0.3);
+    box-shadow: 0 0 50px rgba(0, 240, 255, 0.1);
+    position: relative;
+    overflow: hidden;
+}
+
+.setup-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 3px;
+    background: linear-gradient(90deg, transparent, var(--vgt-cyan), transparent);
+}
+
+.logo-animation {
+    display: flex;
+    justify-content: center;
+    margin-bottom: 24px;
+}
+
+.pulse-icon {
+    animation: icon-glow 2.5s ease-in-out infinite alternate;
+}
+
+@keyframes icon-glow {
+    0% { filter: drop-shadow(0 0 2px rgba(0, 240, 255, 0.2)); }
+    100% { filter: drop-shadow(0 0 15px var(--vgt-cyan)); }
+}
+
+h2 {
+    font-family: var(--font-mono);
+    letter-spacing: 0.25em;
+    font-size: 22px;
+    background: linear-gradient(90deg, #fff, var(--vgt-cyan), #fff);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    margin-bottom: 8px;
+    font-weight: 700;
+}
+
+.subtitle {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    letter-spacing: 0.3em;
+    text-transform: uppercase;
+    color: var(--vgt-text-dim);
+    margin-bottom: 36px;
+}
+
+.input-group {
+    text-align: left;
+    margin-bottom: 28px;
+}
+
+.input-group label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    letter-spacing: 0.15em;
+    color: var(--vgt-cyan);
+    margin-bottom: 12px;
+}
+
+.input-group input {
+    width: 100%;
+    background: rgba(0, 0, 0, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+    padding: 16px;
+    color: #fff;
+    font-family: var(--font-mono);
+    font-size: 14px;
+    outline: none;
+    transition: all 0.3s;
+}
+
+.input-group input:focus {
+    border-color: var(--vgt-cyan);
+    box-shadow: 0 0 20px rgba(0, 240, 255, 0.2);
+}
+
+.error-msg {
+    margin-top: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--vgt-red);
+}
+
+.dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+.red-dot {
+    background-color: var(--vgt-red);
+    box-shadow: 0 0 8px var(--vgt-red);
+    animation: flash 1s infinite alternate;
+}
+
+@keyframes flash {
+    0% { opacity: 0.3; }
+    100% { opacity: 1; }
+}
+
+.hidden {
+    display: none !important;
+}
+
+/* Premium Cyber Button */
+.cyber-button {
+    width: 100%;
+    background: var(--vgt-cyan);
+    color: #000;
+    border: none;
+    border-radius: 8px;
+    padding: 16px;
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 12px;
+    letter-spacing: 0.15em;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    position: relative;
+    overflow: hidden;
+}
+
+.cyber-button:hover {
+    box-shadow: 0 0 25px var(--vgt-cyan-glow);
+    transform: translateY(-1px);
+}
+
+.cyber-button:active {
+    transform: translateY(1px);
+}
+
+.card-footer {
+    margin-top: 28px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.secure-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(57, 255, 20, 0.03);
+    border: 1px solid rgba(57, 255, 20, 0.15);
+    border-radius: 100px;
+    padding: 6px 16px;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    letter-spacing: 0.05em;
+    color: var(--vgt-green);
+}
+
+/* App Main Layout — Full Window */
+.app-layout {
+    width: 100vw;
+    max-width: none;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    border-radius: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+
+/* Premium Header Bar */
+.header-bar {
+    padding: 20px 32px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.header-bar::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(0, 240, 255, 0.25), transparent);
+}

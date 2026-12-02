@@ -4,8 +4,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-
-	)
+)
 
 func TestTrustedExecutableNeverUsesBarePATHCommand(t *testing.T) {
 	for _, command := range []string{"powershell.exe", "cmd.exe", "xdotool", "osascript", "not-allowed"} {

@@ -57,17 +57,18 @@ func TestLiveGroqAdapterIntegration(t *testing.T) {
 	}
 }
 
-
 type mockKeyProvider struct{}
-func (m *mockKeyProvider) GetAPIKey() string { return "gsk_test" }
-func (m *mockKeyProvider) GetOpenAIKey() string { return "" }
+
+func (m *mockKeyProvider) GetAPIKey() string      { return "gsk_test" }
+func (m *mockKeyProvider) GetOpenAIKey() string   { return "" }
 func (m *mockKeyProvider) GetDeepSeekKey() string { return "" }
-func (m *mockKeyProvider) GetGeminiKey() string { return "" }
-func (m *mockKeyProvider) GetClaudeKey() string { return "" }
+func (m *mockKeyProvider) GetGeminiKey() string   { return "" }
+func (m *mockKeyProvider) GetClaudeKey() string   { return "" }
 
 type mockNoKeyProvider struct{}
-func (m *mockNoKeyProvider) GetAPIKey() string { return "" }
-func (m *mockNoKeyProvider) GetOpenAIKey() string { return "" }
+
+func (m *mockNoKeyProvider) GetAPIKey() string      { return "" }
+func (m *mockNoKeyProvider) GetOpenAIKey() string   { return "" }
 func (m *mockNoKeyProvider) GetDeepSeekKey() string { return "" }
-func (m *mockNoKeyProvider) GetGeminiKey() string { return "" }
-func (m *mockNoKeyProvider) GetClaudeKey() string { return "" }
+func (m *mockNoKeyProvider) GetGeminiKey() string   { return "" }
+func (m *mockNoKeyProvider) GetClaudeKey() string   { return "" }

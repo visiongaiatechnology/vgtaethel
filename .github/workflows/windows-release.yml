@@ -20,8 +20,8 @@ jobs:
       run:
         working-directory: go-aethel
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go-aethel/go.mod
           cache-dependency-path: go-aethel/go.sum
@@ -29,9 +29,16 @@ jobs:
       - name: Resolve release version
         shell: pwsh
         run: |
-          $version = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" -replace '^aethel-v', '' } else { "1.0.0-beta.4-dev" }
+          $version = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" -replace '^aethel-v', '' } else { "5.0.0-beta.1-dev" }
           if ($version -notmatch '^\d+\.\d+\.\d+-(?:alpha|beta|rc)(?:\.[0-9A-Za-z.-]+)?$') { throw "Invalid release version: $version" }
           "AETHEL_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Ensure C toolchain for cgo
+        shell: pwsh
+        run: |
+          if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) {
+            choco install mingw --no-progress -y
+          }
+          gcc --version
       - name: Stage pinned native voice runtime
         shell: pwsh
         run: |
@@ -46,6 +53,7 @@ jobs:
             if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Pinned native runtime is incomplete: $file" }
             Copy-Item -LiteralPath $source -Destination $file -Force
           }
+          Add-Content -Path $env:GITHUB_PATH -Value $PWD -Encoding utf8
       - name: Test
         run: go test ./...
       - name: Race test
@@ -85,7 +93,11 @@ jobs:
         run: signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f "$env:RUNNER_TEMP\aethel-signing.pfx" /p "$env:WINDOWS_CERTIFICATE_PASSWORD" build\bin\AETHEL.exe
       - name: Build installer
         shell: pwsh
-        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:AETHEL_VERSION" build\windows\installer\aethel.iss'
+        run: |
+          if (-not (Test-Path -LiteralPath 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' -PathType Leaf)) {
+            choco install innosetup --no-progress -y
+          }
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:AETHEL_VERSION" build\windows\installer\aethel.iss
       - name: Sign installer
         if: ${{ env.WINDOWS_CERTIFICATE_BASE64 != '' }}
         shell: pwsh
@@ -98,15 +110,20 @@ jobs:
           go version -m build\bin\AETHEL.exe | Set-Content build\bin\BUILDINFO.txt -Encoding utf8
           go list -m all | Set-Content build\bin\DEPENDENCIES.txt -Encoding utf8
           Get-FileHash $portable,build\bin\installer\*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" } | Set-Content build\bin\SHA256SUMS.txt -Encoding ascii
+      - name: Generate SBOM
+        shell: pwsh
+        run: |
+          .\scripts\generate_sbom.ps1 -OutputDir build\bin
+          if (-not (Test-Path -LiteralPath 'build\bin\sbom.cdx.json' -PathType Leaf)) { throw 'SBOM generation failed' }
       - name: Attest portable build provenance
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: go-aethel/build/bin/AETHEL-*-windows-x64-portable.zip
       - name: Attest installer build provenance
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: go-aethel/build/bin/installer/*.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: aethel-windows-x64
           path: |
@@ -115,7 +132,8 @@ jobs:
             go-aethel/build/bin/SHA256SUMS.txt
             go-aethel/build/bin/BUILDINFO.txt
             go-aethel/build/bin/DEPENDENCIES.txt
-      - uses: softprops/action-gh-release@v2
+            go-aethel/build/bin/sbom.cdx.json
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
           draft: true
@@ -126,3 +144,4 @@ jobs:
             go-aethel/build/bin/SHA256SUMS.txt
             go-aethel/build/bin/BUILDINFO.txt
             go-aethel/build/bin/DEPENDENCIES.txt
+            go-aethel/build/bin/sbom.cdx.json

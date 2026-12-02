@@ -175,13 +175,13 @@ type CollectorStatus struct {
 
 // GeoIntSystemStatus gives an overview of the entire GEOINT engine
 type GeoIntSystemStatus struct {
-	TotalEntities  int                        `json:"total_entities"`
-	TypeCounts     map[GeoEntityType]int      `json:"type_counts"`
-	Collectors     map[string]CollectorStatus `json:"collectors"`
-	Correlations   int                        `json:"correlations"`
-	BusSubscribers int                        `json:"bus_subscribers"`
-	LastUpdated    time.Time                  `json:"last_updated"`
-	SnapshotRevision uint64                   `json:"snapshot_revision"`
-	ShadowRelations  int                      `json:"shadow_relations"`
-	ShadowSyncAt     time.Time                `json:"shadow_sync_at,omitempty"`
+	TotalEntities    int                        `json:"total_entities"`
+	TypeCounts       map[GeoEntityType]int      `json:"type_counts"`
+	Collectors       map[string]CollectorStatus `json:"collectors"`
+	Correlations     int                        `json:"correlations"`
+	BusSubscribers   int                        `json:"bus_subscribers"`
+	LastUpdated      time.Time                  `json:"last_updated"`
+	SnapshotRevision uint64                     `json:"snapshot_revision"`
+	ShadowRelations  int                        `json:"shadow_relations"`
+	ShadowSyncAt     time.Time                  `json:"shadow_sync_at,omitempty"`
 }

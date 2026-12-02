@@ -117,7 +117,7 @@ func handleRunsPath(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		json.NewEncoder(w).Encode(run)
-		if run.Mode == "chat_agent" || run.Mode == "agent_team" {
+		if agent.IsConversationalRunMode(run.Mode) {
 			go agent.DriveChatAgentRun(id, run.LiveOperator)
 		}
 		return
@@ -162,7 +162,7 @@ func handleRunsPath(w http.ResponseWriter, r *http.Request) {
 	}
 	json.NewEncoder(w).Encode(run)
 	if autoDrive {
-		if run.Mode == "chat_agent" || run.Mode == "agent_team" {
+		if agent.IsConversationalRunMode(run.Mode) {
 			go agent.DriveChatAgentRun(id, run.LiveOperator)
 		}
 	}

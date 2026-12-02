@@ -20,3 +20,8 @@
 #app-container tbody tr { transition:background var(--a-fast); }
 #app-container tbody tr:hover { background:rgba(85,229,255,.035); }
 .markdown-body { color:var(--a-text-soft); }.markdown-body h1,.markdown-body h2,.markdown-body h3 { color:var(--a-text); }
+.aethel-confirm-overlay { position:fixed; inset:0; z-index:210000; display:flex; align-items:center; justify-content:center; padding:16px; }
+.aethel-confirm-card { width:min(440px,100%); padding:22px; display:flex; flex-direction:column; gap:14px; border:1px solid rgba(185,220,235,.22); border-radius:var(--a-radius-lg); background:linear-gradient(145deg,rgba(19,42,55,.92),rgba(5,16,24,.94)); box-shadow:var(--a-shadow-elevated); }
+.aethel-confirm-title { margin:0; font-size:14px; font-weight:700; color:var(--a-text); letter-spacing:.04em; }
+.aethel-confirm-body { margin:0; font-size:12.5px; line-height:1.55; color:var(--a-text-soft); }
+.aethel-confirm-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:4px; }

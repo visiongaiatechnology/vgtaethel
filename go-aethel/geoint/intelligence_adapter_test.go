@@ -11,7 +11,9 @@ import (
 
 type intelligenceSnapshotFixture struct{ state intelligence.StoreState }
 
-func (fixture intelligenceSnapshotFixture) GetSnapshot() intelligence.StoreState { return fixture.state }
+func (fixture intelligenceSnapshotFixture) GetSnapshot() intelligence.StoreState {
+	return fixture.state
+}
 
 func TestIntelligenceGeoAdapterPreservesDomainAndUncertainty(t *testing.T) {
 	now := time.Date(2026, 8, 29, 12, 0, 0, 0, time.UTC)
@@ -62,4 +64,3 @@ func TestIntelligenceGeoAdapterReconcilesRemovedEvents(t *testing.T) {
 type mutableIntelligenceSnapshot struct{ state intelligence.StoreState }
 
 func (source *mutableIntelligenceSnapshot) GetSnapshot() intelligence.StoreState { return source.state }
-

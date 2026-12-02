@@ -1,0 +1,384 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   AETHEL SPACE DASHBOARD — Solarcommander mission layout, Aethel tokens
+   Scoped under #view-space / .space-dashboard-root
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+#view-space {
+  background:
+    radial-gradient(ellipse 70% 55% at 50% -10%, rgba(255, 123, 0, 0.07), transparent 55%),
+    radial-gradient(ellipse 50% 40% at 100% 80%, rgba(0, 240, 255, 0.05), transparent 50%),
+    radial-gradient(ellipse 40% 30% at 0% 100%, rgba(157, 78, 221, 0.04), transparent 45%),
+    #04060e !important;
+  font-family: var(--font-mono);
+}
+
+.space-dashboard-root {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 1680px;
+  margin: 0 auto;
+}
+
+/* ── Mission header ─────────────────────────────────────────────────────── */
+.space-mission-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 16px 20px;
+  border: 1px solid rgba(0, 240, 255, 0.28);
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(8, 14, 28, 0.95), rgba(12, 6, 20, 0.92));
+  box-shadow: 0 0 40px rgba(0, 240, 255, 0.06);
+  position: relative;
+  overflow: hidden;
+}
+.space-mission-header::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--vgt-orange), var(--vgt-cyan), transparent);
+  opacity: 0.55;
+}
+.space-live-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  font-weight: 800;
+  color: var(--vgt-cyan);
+  text-transform: uppercase;
+}
+.space-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--vgt-green);
+  box-shadow: 0 0 10px var(--vgt-green);
+  animation: space-pulse 2s ease-in-out infinite;
+}
+@keyframes space-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.space-mission-header h3 {
+  margin: 6px 0 0;
+  font-size: clamp(15px, 1.6vw, 19px);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  color: #f4fbff;
+}
+.space-mission-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* ── Mission grid (Solarcommander 3-column) ─────────────────────────────── */
+.space-mission-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 1.05fr) minmax(300px, 1.35fr) minmax(220px, 0.9fr);
+  gap: 16px;
+  align-items: start;
+}
+.space-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* ── Panels ─────────────────────────────────────────────────────────────── */
+.space-panel {
+  position: relative;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: linear-gradient(155deg, rgba(10, 16, 30, 0.94), rgba(5, 8, 16, 0.96));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), inset 0 1px rgba(255, 255, 255, 0.03);
+  overflow: hidden;
+}
+.space-panel::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 2px;
+  opacity: 0.45;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.35), transparent);
+  pointer-events: none;
+}
+.space-panel.accent-sun::before { background: linear-gradient(90deg, transparent, var(--vgt-orange), transparent); }
+.space-panel.accent-orange::before { background: linear-gradient(90deg, transparent, var(--vgt-orange), transparent); }
+.space-panel.accent-purple::before { background: linear-gradient(90deg, transparent, var(--vgt-purple), transparent); }
+.space-panel.accent-cyan::before,
+.space-panel.accent-cyan.space-analysis::before { background: linear-gradient(90deg, transparent, var(--vgt-cyan), transparent); }
+.space-panel.accent-green::before { background: linear-gradient(90deg, transparent, var(--vgt-green), transparent); }
+
+.space-panel-head {
+  padding: 12px 14px 8px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--vgt-text-dim);
+}
+.space-panel.accent-orange .space-panel-head { color: var(--vgt-orange); }
+.space-panel.accent-purple .space-panel-head { color: var(--vgt-purple); }
+.space-panel.accent-cyan .space-panel-head { color: var(--vgt-cyan); }
+.space-panel.accent-green .space-panel-head { color: var(--vgt-green); }
+.space-panel.accent-sun .space-panel-head { color: var(--vgt-orange); }
+.space-panel-head.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.space-panel-body {
+  padding: 4px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.space-panel-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--vgt-text-dim);
+}
+.space-panel-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 10px;
+  color: var(--vgt-text-dim);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  padding-top: 10px;
+}
+
+/* ── Buttons / chips ────────────────────────────────────────────────────── */
+.space-btn {
+  appearance: none;
+  border: 1px solid rgba(0, 240, 255, 0.45);
+  background: rgba(0, 240, 255, 0.1);
+  color: var(--vgt-cyan);
+  font: 700 10px/1 var(--font-mono);
+  letter-spacing: 0.08em;
+  padding: 10px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+.space-btn:hover {
+  background: rgba(0, 240, 255, 0.18);
+  box-shadow: 0 0 18px rgba(0, 240, 255, 0.2);
+}
+.space-btn.primary {
+  border-color: rgba(0, 240, 255, 0.65);
+  background: linear-gradient(120deg, rgba(0, 240, 255, 0.18), rgba(157, 78, 221, 0.16));
+}
+.space-btn.compact {
+  padding: 8px 12px;
+  font-size: 9px;
+}
+.space-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  backdrop-filter: blur(8px);
+}
+.space-chip.sun {
+  color: var(--vgt-orange);
+  border-color: rgba(255, 123, 0, 0.4);
+}
+.space-chip.online {
+  color: var(--vgt-green);
+  border-color: rgba(0, 255, 136, 0.35);
+  background: rgba(0, 255, 136, 0.08);
+}
+.space-chip.stale {
+  color: var(--vgt-orange);
+  border-color: rgba(255, 123, 0, 0.45);
+  background: rgba(255, 123, 0, 0.1);
+}
+.space-data-age {
+  margin-top: 6px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--vgt-text-dim);
+}
+.space-stale-banner {
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 123, 0, 0.4);
+  background: rgba(255, 123, 0, 0.08);
+  color: #ffd0a8;
+  font-size: 11px;
+  line-height: 1.45;
+  font-family: var(--font-mono);
+}
+.space-stale-banner[hidden] {
+  display: none !important;
+}
+
+/* ── Primary sun imager ─────────────────────────────────────────────────── */
+.space-imager {
+  padding: 0;
+}
+.space-imager-frame {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  background: #000;
+  overflow: hidden;
+  border-radius: 12px 12px 0 0;
+}
+.space-imager-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.35;
+  transform: scale(1.02);
+  transition: opacity 0.4s ease, transform 28s linear;
+}
+.space-imager-frame img.is-ready {
+  opacity: 1;
+  transform: scale(1.06);
+}
+.space-imager-badges {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 4;
+  display: flex;
+  gap: 6px;
+}
+.space-imager-sunspot {
+  position: absolute;
+  left: 12px;
+  bottom: 56px;
+  z-index: 4;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(8px);
+}
+.space-imager-ssn {
+  font-size: 22px;
+  font-weight: 800;
+  color: #fff;
+  letter-spacing: 0.02em;
+}
+.space-img-loader {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.72);
+}
+.space-img-loader[hidden] { display: none !important; }
+.space-spinner {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.08);
+  border-top-color: var(--vgt-orange);
+  animation: space-spin 0.85s linear infinite;
+}
+@keyframes space-spin { to { transform: rotate(360deg); } }
+.space-img-error {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px;
+  text-align: center;
+  background: rgba(8, 2, 6, 0.92);
+  color: #ffb4c4;
+  font-size: 11px;
+}
+.space-img-error[hidden] { display: none !important; }
+.space-img-error strong {
+  color: var(--vgt-red);
+  letter-spacing: 0.12em;
+  font-size: 11px;
+}
+.space-scanline {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(transparent 0 48%, rgba(255, 123, 0, 0.08) 50%, transparent 52%);
+  background-size: 100% 8px;
+  opacity: 0.35;
+  animation: space-scan 7s linear infinite;
+}
+@keyframes space-scan {
+  from { background-position: 0 0; }
+  to { background-position: 0 64px; }
+}
+.space-channel-controls {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 10px 8px;
+  background: rgba(0, 0, 0, 0.35);
+}
+.space-channel-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: var(--ch-color, #888);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--ch-color, #888) 55%, transparent);
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+  color: #111;
+  font: 800 10px/1 var(--font-mono);
+  padding: 0;
+}
+.space-channel-btn:hover,
+.space-channel-btn.is-active {
+  transform: scale(1.12);
+  border-color: #fff;
+}
+.space-channel-btn.is-hmi {
+  color: #111;
+}
+.space-imager-caption {
+  padding: 0 12px 12px;
+  text-align: center;
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  color: var(--vgt-text-dim);
+  text-transform: uppercase;
+}
+
+/* ── Scales / metrics ───────────────────────────────────────────────────── */
+.space-scale-row { display: flex; flex-direction: column; gap: 5px; }
+.space-scale-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #fff;
+  font-weight: 700;
+}

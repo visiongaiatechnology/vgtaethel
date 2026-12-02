@@ -2,10 +2,8 @@ package handlers
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"go-aethel/intelligence"
 	"go-aethel/osint"
@@ -76,39 +74,7 @@ func HandleIntelligence(w http.ResponseWriter, r *http.Request) {
 		intelligence.WriteIntelJSON(w, http.StatusOK, result)
 		return
 	case r.URL.Path == "/v1/intelligence/stream" && r.Method == http.MethodGet:
-		if state.intel.Bus() == nil {
-			intelligence.WriteIntelJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "event bus starting"})
-			return
-		}
-		flusher, ok := w.(http.Flusher)
-		if !ok {
-			intelligence.WriteIntelJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming unavailable"})
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-		id, events := state.intel.Bus().Subscribe()
-		defer state.intel.Bus().Unsubscribe(id)
-		fmt.Fprint(w, "event: ready\ndata: {\"type\":\"ready\"}\n\n")
-		flusher.Flush()
-		heartbeat := time.NewTicker(20 * time.Second)
-		defer heartbeat.Stop()
-		for {
-			select {
-			case <-r.Context().Done():
-				return
-			case event := <-events:
-				raw, err := state.intel.Bus().Encode(event)
-				if err == nil {
-					fmt.Fprintf(w, "event: intelligence\ndata: %s\n\n", raw)
-					flusher.Flush()
-				}
-			case <-heartbeat.C:
-				fmt.Fprint(w, ": ping\n\n")
-				flusher.Flush()
-			}
-		}
+		serveIntelligenceStream(w, r)
 	case r.URL.Path == "/v1/intelligence/correlations" && r.Method == http.MethodGet:
 		intelligence.WriteIntelJSON(w, http.StatusOK, map[string]any{"correlations": state.intel.Correlations()})
 		return
@@ -243,87 +209,9 @@ func HandleIntelligence(w http.ResponseWriter, r *http.Request) {
 		intelligence.WriteIntelJSON(w, http.StatusOK, map[string]string{"region": region, "explanation": "Shared store unavailable; using legacy."})
 		return
 	case r.URL.Path == "/v1/intelligence/events":
-		if r.Method == http.MethodGet {
-			if intelligence.SharedIntelStore != nil {
-				// Use shared sub model exclusively for unified data (Observation/Event from Ingest)
-				subSnap := intelligence.SharedIntelStore.GetSnapshot()
-				intelligence.WriteIntelJSON(w, http.StatusOK, map[string]any{"events": subSnap.Events, "revision": 0})
-				return
-			}
-			d := state.intel.Snapshot()
-			intelligence.WriteIntelJSON(w, http.StatusOK, map[string]any{"events": d.Events, "revision": d.Revision})
-			return
-		}
-		if r.Method == http.MethodPost {
-			var e intelligence.IntelligenceEvent
-			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&e) != nil {
-				intelligence.WriteIntelJSON(w, 400, map[string]string{"error": "invalid event payload"})
-				return
-			}
-			// U1: intelligence.SharedIntelStore is authoritative; root keeps bridge for cases/SSE.
-			if intelligence.SharedIntelStore != nil {
-				obsID := e.ID
-				if obsID == "" {
-					obsID = fmt.Sprintf("obs-http-%d", time.Now().UnixNano())
-				}
-				raw := strings.TrimSpace(e.Title + " " + e.Summary)
-				src := strings.TrimSpace(e.Source)
-				if src == "" {
-					src = "http-post"
-				}
-				intelligence.SharedIntelStore.IngestObservation(intelligence.Observation{
-					ID: obsID, SourceID: src, RawText: raw, ObservedAt: time.Now().UTC(),
-					Latitude: e.Latitude, Longitude: e.Longitude, Domain: "geo",
-				})
-				e.ID = obsID
-				_ = state.intel.ProposeEvent(e)
-				intelligence.WriteIntelJSON(w, 201, e)
-				return
-			}
-			if err := state.intel.ProposeEvent(e); err != nil {
-				intelligence.WriteIntelJSON(w, 400, map[string]string{"error": err.Error()})
-				return
-			}
-			intelligence.WriteIntelJSON(w, 201, e)
-			return
-		}
+		handleIntelligenceEvents(w, r)
 	case r.URL.Path == "/v1/intelligence/cases":
-		if r.Method == http.MethodGet {
-			d := state.intel.Snapshot()
-			// Root remains UI authority for full case graph; shared shells for id alignment.
-			sharedCases := []any{}
-			if intelligence.SharedIntelStore != nil {
-				for _, c := range intelligence.SharedIntelStore.ListCases() {
-					sharedCases = append(sharedCases, map[string]any{
-						"id": c.ID, "title": c.Title, "purpose": c.Purpose,
-						"evidence_count": len(c.Evidence), "entity_count": len(c.Entities), "relation_count": len(c.Relations),
-					})
-				}
-			}
-			intelligence.WriteIntelJSON(w, http.StatusOK, map[string]any{
-				"cases": d.Cases, "revision": d.Revision,
-				"shared_cases": sharedCases, "case_id_alignment": "root_create_mirrors_shared_same_id",
-			})
-			return
-		}
-		if r.Method == http.MethodPost {
-			var req struct {
-				Title   string `json:"title"`
-				Purpose string `json:"purpose"`
-			}
-			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req) != nil {
-				intelligence.WriteIntelJSON(w, 400, map[string]string{"error": "invalid case payload"})
-				return
-			}
-			// CreateCase mirrors Shared with the SAME case id (U5 alignment)
-			c, err := state.intel.CreateCase(req.Title, req.Purpose)
-			if err != nil {
-				intelligence.WriteIntelJSON(w, 400, map[string]string{"error": err.Error()})
-				return
-			}
-			intelligence.WriteIntelJSON(w, 201, c)
-			return
-		}
+		handleIntelligenceCases(w, r)
 	case strings.HasPrefix(r.URL.Path, "/v1/intelligence/cases/") && r.Method == http.MethodDelete:
 		// DELETE /v1/intelligence/cases/{id} — reject nested paths
 		rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1/intelligence/cases/"), "/")
@@ -415,20 +303,10 @@ func HandleIntelligence(w http.ResponseWriter, r *http.Request) {
 		handleRegionalRiskGET(w, r)
 		return
 	case r.URL.Path == "/v1/intelligence/evaluation" && r.Method == http.MethodGet:
-		eval, err := state.intel.UpdateEvaluation()
-		if err != nil {
-			intelligence.WriteIntelJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		intelligence.WriteIntelJSON(w, http.StatusOK, eval)
+		writeEvaluationResponse(w, r)
 		return
 	case r.URL.Path == "/v1/intelligence/evaluation" && r.Method == http.MethodPost:
-		eval, err := state.intel.UpdateEvaluation()
-		if err != nil {
-			intelligence.WriteIntelJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		intelligence.WriteIntelJSON(w, http.StatusOK, eval)
+		writeEvaluationResponse(w, r)
 		return
 	case r.URL.Path == "/v1/intelligence/personal/context" && r.Method == http.MethodGet:
 		// U3: read operator personal context mirrored into intelligence.SharedIntelStore
@@ -506,44 +384,7 @@ func HandleIntelligence(w http.ResponseWriter, r *http.Request) {
 		intelligence.WriteIntelJSON(w, http.StatusOK, map[string]any{"updated": true, "id": rest, "status": req.Status})
 		return
 	case strings.HasPrefix(r.URL.Path, "/v1/intelligence/cases/") && strings.HasSuffix(r.URL.Path, "/reid") && r.Method == http.MethodPost:
-		// POST body: { "action": "request"|"approve", "purpose": "...", "request_id": "...", "approver": "..." }
-		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-		if len(parts) != 5 {
-			intelligence.WriteIntelJSON(w, 404, map[string]string{"error": "not found"})
-			return
-		}
-		caseID := parts[3]
-		var req struct {
-			Action    string `json:"action"`
-			Purpose   string `json:"purpose"`
-			RequestID string `json:"request_id"`
-			Approver  string `json:"approver"`
-		}
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req) != nil {
-			intelligence.WriteIntelJSON(w, 400, map[string]string{"error": "invalid reid payload"})
-			return
-		}
-		switch strings.ToLower(strings.TrimSpace(req.Action)) {
-		case "request", "":
-			rr, err := state.intel.RequestReID(caseID, req.Purpose, req.Approver)
-			if err != nil {
-				intelligence.WriteIntelJSON(w, 400, map[string]string{"error": err.Error()})
-				return
-			}
-			intelligence.WriteIntelJSON(w, 201, rr)
-			return
-		case "approve":
-			rr, err := state.intel.ApproveReID(caseID, req.RequestID, req.Approver)
-			if err != nil {
-				intelligence.WriteIntelJSON(w, 400, map[string]string{"error": err.Error()})
-				return
-			}
-			intelligence.WriteIntelJSON(w, http.StatusOK, rr)
-			return
-		default:
-			intelligence.WriteIntelJSON(w, 400, map[string]string{"error": "action must be request or approve"})
-			return
-		}
+		handleIntelligenceReID(w, r)
 	case strings.HasPrefix(r.URL.Path, "/v1/intelligence/cases/") && strings.HasSuffix(r.URL.Path, "/timeline") && r.Method == http.MethodGet:
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 		if len(parts) != 5 {
@@ -591,4 +432,26 @@ func HandleIntelligence(w http.ResponseWriter, r *http.Request) {
 	default:
 		intelligence.WriteIntelJSON(w, 404, map[string]string{"error": "intelligence endpoint not found"})
 	}
+}
+
+// writeEvaluationResponse keeps the AI evaluation dependency honest: without a registered
+// model (fresh or isolated workspace) this is an unavailable optional service, not a server
+// bug. It must answer 503 with a stable code instead of the previous 500, so the UI can show
+// "AI evaluation unavailable" rather than "server error".
+func writeEvaluationResponse(w http.ResponseWriter, r *http.Request) {
+	eval, err := state.intel.UpdateEvaluation()
+	if err != nil {
+		writeEvaluationFailure(w, err)
+		return
+	}
+	intelligence.WriteIntelJSON(w, http.StatusOK, eval)
+}
+
+// writeEvaluationFailure is the single status mapping for the optional AI evaluation
+// dependency (unit-tested without a full handler state).
+func writeEvaluationFailure(w http.ResponseWriter, err error) {
+	intelligence.WriteIntelJSON(w, http.StatusServiceUnavailable, map[string]string{
+		"error": err.Error(),
+		"code":  "evaluation_unavailable",
+	})
 }

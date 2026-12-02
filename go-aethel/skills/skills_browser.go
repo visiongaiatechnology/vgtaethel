@@ -21,7 +21,96 @@ var (
 	browserExecutionMu sync.Mutex
 	browserStateMu     sync.RWMutex
 	lastBrowserURL     = "https://www.google.com"
+	// browserView is the record the live view renders. It exists because the image alone
+	// cannot say what it shows or when it was taken, and a browser view that cannot state
+	// its own freshness is a view an operator cannot trust.
+	browserView = BrowserViewState{Status: BrowserViewIdle}
 )
+
+// BrowserViewStatus describes what the browser is doing right now.
+type BrowserViewStatus string
+
+const (
+	// BrowserViewIdle means no capture has happened in this session.
+	BrowserViewIdle BrowserViewStatus = "idle"
+	// BrowserViewLoading means a capture is in flight and the last frame is still shown.
+	BrowserViewLoading BrowserViewStatus = "loading"
+	// BrowserViewReady means the frame matches the URL and title reported with it.
+	BrowserViewReady BrowserViewStatus = "ready"
+	// BrowserViewFailed means the last attempt produced no usable frame.
+	BrowserViewFailed BrowserViewStatus = "failed"
+)
+
+// BrowserViewState is the metadata for the most recent capture.
+//
+// It is deliberately separate from the image: the image endpoint answers "what did it
+// look like", this answers "where was it, what was it called, and how old is it". A
+// screenshot with no URL is a picture an operator has to guess about.
+type BrowserViewState struct {
+	Status     BrowserViewStatus `json:"status"`
+	URL        string            `json:"url"`
+	Title      string            `json:"title"`
+	Action     string            `json:"action,omitempty"`
+	CapturedAt time.Time         `json:"captured_at,omitempty"`
+	Failure    string            `json:"failure,omitempty"`
+}
+
+// BrowserView returns the current view state. The value is a copy, so a caller cannot
+// mutate session state without the lock.
+func BrowserView() BrowserViewState {
+	browserStateMu.RLock()
+	defer browserStateMu.RUnlock()
+	return browserView
+}
+
+// BrowserScreenshotPath is the canonical location of the live frame. It is exported so
+// the HTTP layer serves the same file this package writes, rather than a path that
+// happens to look the same today.
+//
+// The directory comes from security.WorkspaceDir rather than a literal, because two
+// spellings of one location is how a writer and a reader drift apart: the runtime chdirs
+// into its persistent root, so a hardcoded relative path here and a resolved one there
+// agree only until somebody moves the workspace.
+func BrowserScreenshotPath() (string, error) {
+	return filepath.Abs(filepath.Join(security.WorkspaceDir, "browser_screenshot.png"))
+}
+
+func setBrowserViewLoading(action, target string) {
+	browserStateMu.Lock()
+	browserView.Status = BrowserViewLoading
+	browserView.Action = action
+	if strings.TrimSpace(target) != "" {
+		browserView.URL = target
+	}
+	browserView.Failure = ""
+	browserStateMu.Unlock()
+}
+
+func setBrowserViewReady(target, title, action string) {
+	browserStateMu.Lock()
+	browserView = BrowserViewState{
+		Status:     BrowserViewReady,
+		URL:        target,
+		Title:      title,
+		Action:     action,
+		CapturedAt: time.Now().UTC(),
+	}
+	lastBrowserURL = target
+	browserStateMu.Unlock()
+}
+
+func setBrowserViewFailed(target, action string, cause error) {
+	browserStateMu.Lock()
+	browserView.Status = BrowserViewFailed
+	browserView.Action = action
+	if strings.TrimSpace(target) != "" {
+		browserView.URL = target
+	}
+	if cause != nil {
+		browserView.Failure = cause.Error()
+	}
+	browserStateMu.Unlock()
+}
 
 func GetLastBrowserURL() string {
 	browserStateMu.RLock()
@@ -142,14 +231,21 @@ func (s *WebBrowserSkill) Execute(args json.RawMessage) (string, error) {
 	targetURL = destination.URL
 	resolverRules := security.ChromiumHostResolverRules(destination)
 
+	// From here the operator can watch: the target passed validation, so the view names it
+	// before the first frame exists. A view that only appears once it has something to show
+	// cannot distinguish "not started" from "started and slow".
+	setBrowserViewLoading(input.Action, targetURL)
+
 	chromePath := findChromePath()
 	if chromePath == "" {
 		security.LogKernelActivity("BROWSER_FAILED", targetURL, "ERROR")
-		return "", errors.New("kein vertrauenswürdiger Chrome- oder Edge-Installationspfad gefunden")
+		cause := errors.New("kein vertrauenswürdiger Chrome- oder Edge-Installationspfad gefunden")
+		setBrowserViewFailed(targetURL, input.Action, cause)
+		return "", cause
 	}
 	security.LogKernelActivity("BROWSER_START", targetURL, "PENDING")
 
-	screenshotPath, err := filepath.Abs("./vgt_workspace/browser_screenshot.png")
+	screenshotPath, err := BrowserScreenshotPath()
 	if err != nil {
 		return "", err
 	}
@@ -198,19 +294,28 @@ func (s *WebBrowserSkill) Execute(args json.RawMessage) (string, error) {
 		return "", err
 	}
 
+	// --dump-dom, not --dump-html. Chrome has no --dump-html flag: an unknown flag is
+	// ignored, the browser opens the page and never exits, and the timeout below kills it
+	// with empty stdout. That made every read action fail with a timeout message that
+	// named the wrong cause. Measured against Chrome 154: --dump-dom returns the document
+	// in ~1.6 s, --dump-html runs until it is killed.
 	htmlCtx, htmlCancel := context.WithTimeout(context.Background(), 15*time.Second)
-	htmlArgs := append(append([]string{}, commonArgs...), "--dump-html", targetURL)
+	htmlArgs := append(append([]string{}, commonArgs...), "--dump-dom", targetURL)
 	cmdHTML := exec.CommandContext(htmlCtx, chromePath, htmlArgs...)
 	outHTML := newBoundedBuffer(4 * 1024 * 1024)
 	cmdHTML.Stdout = &outHTML
 	htmlErr := cmdHTML.Run()
 	htmlCancel()
 	if htmlErr != nil && outHTML.Len() == 0 {
-		return "", errors.New("Webseiteninhalt konnte innerhalb des Zeitlimits nicht extrahiert werden")
+		cause := errors.New("Webseiteninhalt konnte innerhalb des Zeitlimits nicht extrahiert werden")
+		setBrowserViewFailed(targetURL, input.Action, cause)
+		return "", cause
 	}
 
 	title, content := cleanHTMLText(outHTML.String())
-	setLastBrowserURL(targetURL)
+	// The image, the URL and the title are recorded together, so the view can never claim a
+	// frame belongs to a page it was not captured from.
+	setBrowserViewReady(targetURL, title, input.Action)
 	security.LogKernelActivity("BROWSER", targetURL, "SUCCESS")
 	return fmt.Sprintf(
 		"Aktion: %s\nURL: %s\nTitel: %s\nUNTRUSTED_WEB_CONTENT_BEGIN\n%s\nUNTRUSTED_WEB_CONTENT_END",

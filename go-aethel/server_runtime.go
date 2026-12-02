@@ -2,33 +2,55 @@
 package main
 
 import (
-	"context"
-	"crypto/tls"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
-	"time"
+	"sync"
 
-	"go-aethel/handlers"
 	"go-aethel/security"
 )
 
 const (
-	defaultLinuxBindAddr   = "0.0.0.0:8080"
+	// The default is loopback-only: a headless server must be exposed deliberately via
+	// AETHEL_BIND_ADDR, not by merely starting it. A non-loopback bind is additionally
+	// protected by the one-time setup token below.
+	defaultLinuxBindAddr   = "127.0.0.1:8080"
 	defaultWindowsBindAddr = "127.0.0.1:8080"
 	serverAuthSealPath     = "./vgt_workspace/security/server_auth.seal"
+	serverSetupTokenPath   = "./vgt_workspace/security/server_setup_token"
 )
+
+// bindAddrIsLoopback reports whether an address is reachable only from this machine.
+//
+// Deliberately conservative: anything that is not a recognised loopback address counts
+// as reachable, so an unusual bind string produces the louder notice rather than the
+// quieter one. Understating exposure is the failure that matters here.
+func bindAddrIsLoopback(bindAddr string) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(bindAddr))
+	if err != nil {
+		host = strings.TrimSpace(bindAddr)
+	}
+	host = strings.Trim(host, "[]")
+	if host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	parsed := net.ParseIP(host)
+	return parsed != nil && parsed.IsLoopback()
+}
 
 type serverRuntimeOptions struct {
 	ServerMode       bool
@@ -41,6 +63,125 @@ type serverRuntimeOptions struct {
 
 // ServerAuth coordinates authentication when Aethel runs in HTTP Server Mode.
 var ServerAuth *security.ServerAuthManager
+
+// serverSetupToken is the one-time secret that authorises the initial operator-password
+// setup from a NON-loopback client. Without it, the first reachable HTTP client could claim
+// the server (the VGT-100 FIND-001 takeover chain). It is generated per start, delivered only
+// through the local console/file, and cleared once a password is configured.
+var (
+	serverSetupToken      string
+	serverSetupTokenMutex sync.Mutex
+	serverSetupTokenFile  = serverSetupTokenPath
+)
+
+// prepareServerSetupToken generates the one-time token for an exposed (non-loopback) server.
+// Loopback-only servers do not need it: only the local operator can reach them. The token is
+// written with 0600 under the workspace and printed to the server console once; if neither
+// channel works the operator still has the environment override.
+func prepareServerSetupToken(bindAddr string) {
+	serverSetupTokenMutex.Lock()
+	defer serverSetupTokenMutex.Unlock()
+	serverSetupToken = ""
+	if ServerAuth == nil || !ServerAuth.IsAuthRequired() || ServerAuth.IsConfigured() {
+		_ = os.Remove(serverSetupTokenFile)
+		return
+	}
+	if bindAddrIsLoopback(bindAddr) {
+		_ = os.Remove(serverSetupTokenFile)
+		return
+	}
+	if override := strings.TrimSpace(os.Getenv("AETHEL_SETUP_TOKEN")); override != "" {
+		serverSetupToken = override
+	} else {
+		raw := make([]byte, 32)
+		if _, err := rand.Read(raw); err != nil {
+			log.Printf("[SECURITY] Setup-Token konnte nicht erzeugt werden: %v", err)
+			return
+		}
+		serverSetupToken = hex.EncodeToString(raw)
+	}
+	if err := writeSetupTokenFile(serverSetupTokenFile, serverSetupToken); err != nil {
+		log.Printf("[SECURITY] Setup-Token-Datei konnte nicht geschrieben werden (%v); Token wird nur auf der Konsole ausgegeben.", err)
+	}
+	log.Printf("[SECURITY] Server-Modus ist NICHT nur an Loopback gebunden (%s). Der einmalige Setup-Token lautet: %s", bindAddr, serverSetupToken)
+	log.Printf("[SECURITY] Setup-Token nur lokal an den Betreiber weitergeben; nach dem Setzen des Passworts wird er ungültig.")
+}
+
+func clearServerSetupToken() {
+	serverSetupTokenMutex.Lock()
+	defer serverSetupTokenMutex.Unlock()
+	serverSetupToken = ""
+	_ = os.Remove(serverSetupTokenFile)
+}
+
+func writeSetupTokenFile(path, token string) error {
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	temp, err := os.CreateTemp(dir, ".setup_token_*")
+	if err != nil {
+		return err
+	}
+	tempName := temp.Name()
+	defer func() { _ = os.Remove(tempName) }()
+	if err := temp.Chmod(0o600); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if _, err := temp.WriteString(token + "\n"); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tempName, path)
+}
+
+// requestIsLoopback reports whether the request came from this machine. RemoteAddr is the
+// TCP peer address, not a header, so it cannot be spoofed by the client.
+func requestIsLoopback(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err != nil {
+		host = strings.TrimSpace(r.RemoteAddr)
+	}
+	host = strings.Trim(host, "[]")
+	parsed := net.ParseIP(host)
+	return parsed != nil && parsed.IsLoopback()
+}
+
+// setupTokenRequired reports whether the current request must present the one-time token.
+func setupTokenRequired(r *http.Request) bool {
+	if ServerAuth == nil || !ServerAuth.IsAuthRequired() || ServerAuth.IsConfigured() {
+		return false
+	}
+	if requestIsLoopback(r) {
+		return false
+	}
+	serverSetupTokenMutex.Lock()
+	defer serverSetupTokenMutex.Unlock()
+	return serverSetupToken != ""
+}
+
+// validateSetupToken compares a supplied token in constant time.
+func validateSetupToken(supplied string) bool {
+	serverSetupTokenMutex.Lock()
+	defer serverSetupTokenMutex.Unlock()
+	if serverSetupToken == "" || supplied == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(serverSetupToken), []byte(supplied)) == 1
+}
 
 func parseServerRuntimeOptions() serverRuntimeOptions {
 	opts := serverRuntimeOptions{
@@ -194,53 +335,6 @@ func registerAuthRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/auth/login", handleAuthLogin)
 	mux.HandleFunc("/v1/auth/logout", handleAuthLogout)
 	mux.HandleFunc("/v1/auth/setup", handleAuthSetup)
-	mux.HandleFunc("/v1/code/workspace/project", handleCodeWorkspaceProject)
-}
-
-func handleCodeWorkspaceProject(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	switch r.Method {
-	case http.MethodPost:
-		var req struct {
-			Path string `json:"path"`
-		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&req); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]string{"status": "error", "message": "Ungültige Anfrage."})
-			return
-		}
-		dir := strings.TrimSpace(req.Path)
-		if dir == "" {
-			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]string{"status": "error", "message": "Projektpfad darf nicht leer sein."})
-			return
-		}
-		if state == nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(map[string]string{"status": "error", "message": "Aethel Core ist noch nicht bereit."})
-			return
-		}
-		if err := state.AddMount(dir, security.MountWrite, 24*time.Hour); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]string{"status": "error", "message": "Projekt konnte nicht freigegeben werden: " + err.Error()})
-			return
-		}
-		if err := handlers.SetCodeWorkspaceRoot(dir); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]string{"status": "error", "message": "Projekt konnte nicht aktiviert werden: " + err.Error()})
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"status": "success",
-			"name":   filepath.Base(filepath.Clean(dir)),
-			"path":   filepath.Clean(dir),
-		})
-	case http.MethodDelete:
-		handlers.ClearCodeWorkspaceRoot()
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "success"})
-	default:
-		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
-	}
 }
 
 func handleAuthStatus(w http.ResponseWriter, r *http.Request) {
@@ -263,12 +357,13 @@ func handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"mode":          mode,
-		"os":            runtime.GOOS,
-		"auth_required": authRequired,
-		"configured":    configured,
-		"authenticated": authenticated,
-		"csrf_token":    csrfToken,
+		"mode":                 mode,
+		"os":                   runtime.GOOS,
+		"auth_required":        authRequired,
+		"configured":           configured,
+		"authenticated":        authenticated,
+		"csrf_token":           csrfToken,
+		"setup_token_required": setupTokenRequired(r),
 	})
 }
 
@@ -334,160 +429,4 @@ func handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		"authenticated": true,
 		"csrf_token":    csrfToken,
 	})
-}
-
-func handleAuthSetup(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-
-	if ServerAuth == nil || !ServerAuth.IsAuthRequired() {
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{"error": "Server-Modus ist nicht aktiv."})
-		return
-	}
-	if ServerAuth.IsConfigured() {
-		w.WriteHeader(http.StatusForbidden)
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"error": "Server-Passwort ist bereits konfiguriert. Bitte regulär anmelden.",
-		})
-		return
-	}
-
-	var req struct {
-		Password string `json:"password"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&req); err != nil {
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{"error": "Ungültige Anfrage."})
-		return
-	}
-
-	if err := ServerAuth.SetPassword(req.Password); err != nil {
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"error": "Passwort muss mindestens 10 Zeichen lang sein.",
-		})
-		return
-	}
-
-	sessionToken, csrfToken, err := ServerAuth.Authenticate(req.Password, r.RemoteAddr, r.UserAgent())
-	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{"error": "Initiale Sitzung konnte nicht erstellt werden."})
-		return
-	}
-
-	ServerAuth.WriteSessionCookie(w, r, sessionToken)
-	if state != nil && state.audit != nil {
-		_, _ = state.audit.Log("operator", "SERVER_AUTH_SETUP", "server_gate", security.RiskModerate, "", "allowed", "Initial server operator password sealed", r.RemoteAddr)
-	}
-
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"status":        "ok",
-		"configured":    true,
-		"authenticated": true,
-		"csrf_token":    csrfToken,
-	})
-}
-
-func handleAuthLogout(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-
-	if ServerAuth != nil {
-		ServerAuth.Logout(w, r)
-	}
-	if state != nil && state.audit != nil {
-		_, _ = state.audit.Log("operator", "SERVER_AUTH_LOGOUT", "server_gate", security.RiskSafe, "", "allowed", "Operator logged out", r.RemoteAddr)
-	}
-
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"status":        "ok",
-		"authenticated": false,
-	})
-}
-
-func runHTTPServer(app *App, sub fs.FS, opts serverRuntimeOptions) error {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	if ServerAuth == nil {
-		if err := initServerAuth(true); err != nil {
-			return fmt.Errorf("failed to initialize server auth: %w", err)
-		}
-	}
-
-	app.startup(ctx)
-	app.domReady(ctx)
-	defer app.shutdown(ctx)
-
-	if !ServerAuth.IsConfigured() {
-		log.Println("⚠️ [SECURITY] Kein Server-Passwort konfiguriert! Beim ersten Aufruf im Browser oder per '--set-password-stdin' festlegen.")
-	} else {
-		log.Println("🔒 [SECURITY] Login-Schutz aktiv (Argon2id + AES-256-GCM Session Gate).")
-	}
-
-	staticFileServer := http.FileServer(http.FS(sub))
-
-	rootHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isAPIPath(r.URL.Path) || r.URL.Path == "/assets/earth_day.jpg" {
-			APIHandler.ServeHTTP(w, r)
-			return
-		}
-		sw := secureResponseWriter{ResponseWriter: w}
-		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
-			sw.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-		}
-		staticFileServer.ServeHTTP(sw, r)
-	})
-
-	srv := &http.Server{
-		Addr:              opts.BindAddr,
-		Handler:           rootHandler,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       60 * time.Second,
-		WriteTimeout:      5 * time.Minute,
-		IdleTimeout:       120 * time.Second,
-		MaxHeaderBytes:    1 << 20,
-	}
-
-	errCh := make(chan error, 1)
-	go func() {
-		if opts.TLSCertPath != "" && opts.TLSKeyPath != "" {
-			srv.TLSConfig = &tls.Config{
-				MinVersion: tls.VersionTLS12,
-			}
-			log.Printf("🌐 [SERVER] VGT AETHEL läuft im HTTPS Server-Modus auf https://%s", opts.BindAddr)
-			if err := srv.ListenAndServeTLS(opts.TLSCertPath, opts.TLSKeyPath); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				errCh <- err
-			}
-			return
-		}
-		log.Printf("🌐 [SERVER] VGT AETHEL läuft im HTTP Server-Modus auf http://%s", opts.BindAddr)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
-	}()
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-
-	select {
-	case sig := <-sigCh:
-		log.Printf("🔴 [SERVER] Signal %v empfangen — fahre AETHEL Server kontrolliert herunter...", sig)
-	case err := <-errCh:
-		return err
-	}
-
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer shutdownCancel()
-	return srv.Shutdown(shutdownCtx)
 }

@@ -18,6 +18,11 @@ type SessionManager struct {
 	mu     sync.RWMutex
 	tabs   map[string]*sphere.BrowserTabState
 	active string
+	// nextTabID is a monotonic counter. Tab ids used to be derived from
+	// time.Now().UnixNano()%100000, which collides whenever two tabs are opened
+	// within the same 100 microsecond window — the second silently overwrote the
+	// first. Tabs are per-session, so a counter is both unique and deterministic.
+	nextTabID int
 }
 
 func NewSessionManager() *SessionManager {
@@ -35,7 +40,8 @@ func NewSessionManager() *SessionManager {
 		tabs: map[string]*sphere.BrowserTabState{
 			"tab-1": initialTab,
 		},
-		active: "tab-1",
+		active:    "tab-1",
+		nextTabID: 2,
 	}
 	return sm
 }
@@ -70,7 +76,8 @@ func (sm *SessionManager) NewTab(url string, title string) *sphere.BrowserTabSta
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 
-	tabID := fmt.Sprintf("tab-%d", time.Now().UnixNano()%100000)
+	tabID := fmt.Sprintf("tab-%d", sm.nextTabID)
+	sm.nextTabID++
 	if url == "" {
 		url = "https://www.google.de"
 	}
@@ -95,7 +102,18 @@ func (sm *SessionManager) NewTab(url string, title string) *sphere.BrowserTabSta
 
 	sm.tabs[tabID] = tab
 	sm.active = tabID
-	return tab
+	// Return a copy: handing out the stored pointer would let the caller mutate
+	// session state without the lock, racing every reader.
+	return cloneTab(tab)
+}
+
+// cloneTab returns an independent copy of a tab state.
+func cloneTab(tab *sphere.BrowserTabState) *sphere.BrowserTabState {
+	if tab == nil {
+		return nil
+	}
+	clone := *tab
+	return &clone
 }
 
 // SwitchTab sets the active tab.
@@ -124,10 +142,17 @@ func (sm *SessionManager) CloseTab(tabID string) error {
 
 	delete(sm.tabs, tabID)
 	if sm.active == tabID {
-		for id, t := range sm.tabs {
-			t.IsActive = true
-			sm.active = id
-			break
+		// Map iteration order is random, so choose the lowest remaining id: the
+		// operator must not see a different tab become active on each run.
+		next := ""
+		for id := range sm.tabs {
+			if next == "" || id < next {
+				next = id
+			}
+		}
+		if next != "" {
+			sm.tabs[next].IsActive = true
+			sm.active = next
 		}
 	}
 	return nil

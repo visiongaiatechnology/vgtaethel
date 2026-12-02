@@ -3,6 +3,7 @@ package geoint
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -67,8 +68,24 @@ func (c *HazardsCollector) Refresh(ctx context.Context) ([]GeoEntity, error) {
 	}
 
 	statusMsg := "OK"
-	if errQuakes != nil || errFires != nil {
+	// FIRMS is a separate source from USGS, so its failure must be visible on its own. The
+	// caller already had this branch; the callee never returned an error, so it never fired
+	// and the panel read "OK" for a source that had answered nothing.
+	lastError := ""
+	switch {
+	case errQuakes != nil && errFires != nil:
 		statusMsg = "DEGRADED"
+		lastError = fmt.Sprintf("USGS: %v | NASA FIRMS: %v", errQuakes, errFires)
+	case errQuakes != nil:
+		statusMsg = "DEGRADED"
+		lastError = fmt.Sprintf("USGS: %v", errQuakes)
+	case errFires != nil:
+		statusMsg = "DEGRADED"
+		lastError = fmt.Sprintf("NASA FIRMS: %v", errFires)
+	}
+	if errors.Is(errFires, errFIRMSNotConfigured) && errQuakes == nil {
+		// No key at all is not a degraded source, it is an absent one.
+		statusMsg = "OFFLINE"
 	}
 
 	c.bus.UpdateCollectorStatus("hazards", CollectorStatus{
@@ -76,6 +93,7 @@ func (c *HazardsCollector) Refresh(ctx context.Context) ([]GeoEntity, error) {
 		Enabled:      true,
 		ActiveCount:  len(all),
 		LastRefresh:  time.Now().UTC(),
+		LastError:    lastError,
 		SourceStatus: statusMsg,
 	})
 
@@ -179,56 +197,95 @@ func (c *HazardsCollector) fetchUSGSEarthquakes(ctx context.Context) ([]GeoEntit
 	return entities, nil
 }
 
+// errFIRMSNotConfigured separates an absent source from a failing one. Without a key there is
+// nothing to collect, which is a different statement from a source that answered badly.
+var errFIRMSNotConfigured = errors.New("kein NASA-FIRMS-API-Schluessel konfiguriert")
+
 // FetchFIRMSFires fetches live thermal hotspots from NASA FIRMS VIIRS NRT
 func (c *HazardsCollector) fetchFIRMSFires(ctx context.Context) ([]GeoEntity, error) {
 	if c.firmsMapKey == "" {
-		// Provide curated tactical global fire/thermal hotspots baseline
-		return c.seedGlobalThermalAnomalies(), nil
+		return nil, errFIRMSNotConfigured
 	}
 
 	url := fmt.Sprintf("https://firms.modaps.eosdis.nasa.gov/api/country/csv/%s/VIIRS_NOAA20_NRT/WORLD/1", c.firmsMapKey)
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
-		return c.seedGlobalThermalAnomalies(), nil
+		return nil, fmt.Errorf("FIRMS-Anfrage aufbauen: %w", err)
 	}
 	req.Header.Set("User-Agent", "Aethel-GEOINT/1.0")
 
 	resp, err := c.client.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		return c.seedGlobalThermalAnomalies(), nil
+	if err != nil {
+		return nil, fmt.Errorf("FIRMS nicht erreichbar: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("FIRMS antwortete mit HTTP %d", resp.StatusCode)
 	}
 	defer resp.Body.Close()
 
 	body, err := readBoundedBody(resp.Body, 8*1024*1024)
 	if err != nil {
-		return c.seedGlobalThermalAnomalies(), nil
+		return nil, fmt.Errorf("FIRMS-Antwort lesen: %w", err)
 	}
 
 	lines := strings.Split(string(body), "\n")
 	if len(lines) < 2 {
-		return c.seedGlobalThermalAnomalies(), nil
+		return nil, errors.New("FIRMS-Antwort enthielt keine Datensätze")
 	}
 
 	entities := make([]GeoEntity, 0)
 	now := time.Now().UTC()
+	skipped := 0
 
 	for i, line := range lines {
 		if i == 0 || strings.TrimSpace(line) == "" {
 			continue
 		}
 		parts := strings.Split(line, ",")
-		if len(parts) < 8 {
+		// Twelve columns are read below, up to parts[11]. The guard used to sit at eight,
+		// so a response with eight to eleven columns panicked on parts[11] and took the
+		// collector down with it. The bound now matches what the loop actually touches.
+		if len(parts) < 12 {
+			skipped++
 			continue
 		}
 
 		var lat, lon, brightness, frp float64
-		fmt.Sscanf(parts[1], "%f", &lat)
-		fmt.Sscanf(parts[2], "%f", &lon)
+		// The parse errors are checked. A row whose latitude is not numeric leaves lat at
+		// zero, and the entity would then be placed at 0,0 — a fire reported in the Gulf of
+		// Guinea, produced from a source that said nothing of the kind.
+		if _, err := fmt.Sscanf(parts[1], "%f", &lat); err != nil {
+			skipped++
+			continue
+		}
+		if _, err := fmt.Sscanf(parts[2], "%f", &lon); err != nil {
+			skipped++
+			continue
+		}
+		if lat == 0 && lon == 0 {
+			skipped++
+			continue
+		}
+		// Brightness and FRP are informative but not positional; a missing one is recorded
+		// as zero rather than being grounds to drop the observation.
 		fmt.Sscanf(parts[3], "%f", &brightness)
 		fmt.Sscanf(parts[11], "%f", &frp)
 
-		confidence := parts[8]
-		daynight := parts[9]
+		confidence := strings.TrimSpace(parts[8])
+		daynight := strings.TrimSpace(parts[9])
+
+		// FIRMS states its own confidence per detection; the code asserted a flat 90 for
+		// every hotspot regardless of what the source said.
+		confidenceScore := 90
+		switch strings.ToLower(confidence) {
+		case "h":
+			confidenceScore = 95
+		case "n":
+			confidenceScore = 80
+		case "l":
+			confidenceScore = 60
+		}
 
 		id := fmt.Sprintf("fire:firms-%d", i)
 		entities = append(entities, GeoEntity{
@@ -242,7 +299,7 @@ func (c *HazardsCollector) fetchFIRMSFires(ctx context.Context) ([]GeoEntity, er
 			},
 			Timestamp:      now,
 			Freshness:      1.0,
-			Confidence:     90,
+			Confidence:     confidenceScore,
 			Classification: "THERMAL_HOTSPOT",
 			Metadata: map[string]any{
 				"brightness_k": brightness,
@@ -256,44 +313,12 @@ func (c *HazardsCollector) fetchFIRMSFires(ctx context.Context) ([]GeoEntity, er
 		}
 	}
 
+	// A response that parsed to nothing is a broken source, not an empty world. Returning
+	// success here meant an HTML error page served with status 200 produced "OK" and zero
+	// fires, which reads identically to a day with no thermal activity.
+	if len(entities) == 0 {
+		return nil, fmt.Errorf("FIRMS-Antwort enthielt keine auswertbaren Datensaetze (%d uebersprungen)", skipped)
+	}
+
 	return entities, nil
-}
-
-func (c *HazardsCollector) seedGlobalThermalAnomalies() []GeoEntity {
-	now := time.Now().UTC()
-	anomalies := []struct {
-		id, label string
-		lat, lon  float64
-		frp       float64
-	}{
-		{"firms-01", "Wildfire Thermal Cluster // Pantanal", -17.550, -56.850, 142.5},
-		{"firms-02", "Agricultural Burn Area // Punjab", 30.730, 75.850, 48.0},
-		{"firms-03", "Thermal Spike // Eastern Front Ukraine", 48.020, 37.810, 210.0},
-		{"firms-04", "Forest Fire Front // British Columbia", 52.120, -122.450, 185.0},
-		{"firms-05", "Thermal Signature // Red Sea Coast", 14.850, 42.950, 85.0},
-		{"firms-06", "Active Flaring & Fire // Niger Delta", 4.750, 6.850, 95.0},
-		{"firms-07", "Bushfire Cluster // Northern Territory AU", -14.250, 132.500, 115.0},
-	}
-
-	entities := make([]GeoEntity, 0, len(anomalies))
-	for _, a := range anomalies {
-		entities = append(entities, GeoEntity{
-			ID:     "fire:" + a.id,
-			Type:   TypeFire,
-			Source: "nasa_firms",
-			Label:  a.label,
-			Position: GeoPosition{
-				Latitude:  a.lat,
-				Longitude: a.lon,
-			},
-			Timestamp:      now,
-			Freshness:      1.0,
-			Confidence:     90,
-			Classification: "THERMAL_ANOMALY",
-			Metadata: map[string]any{
-				"frp_mw": a.frp,
-			},
-		})
-	}
-	return entities
 }

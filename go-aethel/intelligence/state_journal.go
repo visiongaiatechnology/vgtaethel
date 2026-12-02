@@ -27,6 +27,73 @@ type StateJournalEntry struct {
 	Anchor       bool      `json:"anchor"`
 }
 
+// maximumStateJournalEntries bounds the retained journal window.
+//
+// Every save appends one sealed entry, and the journal used to be kept forever. The
+// directory therefore grew by one file per mutation for the life of the
+// installation, and VerifyStateJournal — which runs on every GET
+// /v1/intelligence/analysis — read and decrypted all of them. The endpoint got
+// slower every day, with no bound.
+//
+// The window keeps the chain verifiable while bounding both the file count and the
+// verification cost. Tamper-evidence covers the most recent window; older revisions
+// are rolled off, which is the trade a desktop installation has to make against
+// unbounded growth.
+const maximumStateJournalEntries = 128
+
+// pruneStateJournalChain rolls the journal window forward once it is full.
+//
+// The chain cannot simply be truncated: an entry carries the hash of its
+// predecessor, so the oldest retained entry has to be a real anchor. Rewriting one
+// in place would cascade through every later entry, so the window is instead reset
+// at the revision being written — that entry becomes the new anchor.
+func pruneStateJournalChain(directory string, revision uint64, stateHash string) error {
+	names, err := readStateJournalNames(directory)
+	if err != nil {
+		return err
+	}
+	if len(names) <= maximumStateJournalEntries {
+		return nil
+	}
+	for _, name := range names {
+		if err := os.Remove(filepath.Join(directory, name)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return writeStateJournalAnchor(directory, revision, stateHash)
+}
+
+// writeStateJournalAnchor writes the chain root for a rolled window.
+func writeStateJournalAnchor(directory string, revision uint64, stateHash string) error {
+	entry := StateJournalEntry{Revision: revision, StateSHA256: stateHash, RecordedAt: time.Now().UTC(), Anchor: true}
+	entry.EventHash = hashStateJournalEntry(entry)
+	payload, err := json.Marshal(entry)
+	if err != nil {
+		return err
+	}
+	return security.WriteSealedFile(filepath.Join(directory, fmt.Sprintf("%020d.entry", revision)), payload)
+}
+
+// readStateJournalNames lists the entry filenames in the journal directory.
+func readStateJournalNames(directory string) ([]string, error) {
+	files, err := os.ReadDir(directory)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(files))
+	for _, file := range files {
+		if file.IsDir() || !strings.HasSuffix(file.Name(), ".entry") {
+			continue
+		}
+		names = append(names, file.Name())
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
 func appendStateJournal(storePath string, revision uint64, state []byte) error {
 	directory := storePath + ".journal"
 	if err := os.MkdirAll(directory, 0o700); err != nil {
@@ -72,7 +139,10 @@ func appendStateJournal(storePath string, revision uint64, state []byte) error {
 	if err != nil {
 		return err
 	}
-	return security.WriteSealedFile(path, payload)
+	if err := security.WriteSealedFile(path, payload); err != nil {
+		return err
+	}
+	return pruneStateJournalChain(directory, revision, stateHash)
 }
 
 func readStateJournalEntry(path string) (StateJournalEntry, error) {

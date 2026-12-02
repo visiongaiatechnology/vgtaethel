@@ -70,7 +70,18 @@ export async function renderFilesApp(body) {
                 const isDir = entry.kind === 'folder';
                 const left = document.createElement('span');
                 left.style.cssText = 'display:flex; align-items:center; gap:6px;';
-                left.innerHTML = `<span style="color:${isDir ? 'var(--vgt-orange)' : 'var(--vgt-cyan)'};">${isDir ? '▸ 📁' : '· 📄'}</span> <span>${entry.path}</span>`;
+
+                // `entry.path` is a filesystem path, and a filename may contain angle
+                // brackets. It was interpolated into innerHTML, so a file named
+                // `<img src=x onerror=...>` would execute when its folder was listed.
+                const glyph = document.createElement('span');
+                glyph.style.color = isDir ? 'var(--vgt-orange)' : 'var(--vgt-cyan)';
+                glyph.textContent = isDir ? '▸ 📁' : '· 📄';
+
+                const pathText = document.createElement('span');
+                pathText.textContent = entry.path;
+
+                left.append(glyph, pathText);
 
                 const meta = document.createElement('small');
                 meta.style.cssText = 'font-size:9px; color:var(--vgt-text-dim);';

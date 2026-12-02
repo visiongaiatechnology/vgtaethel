@@ -2,11 +2,11 @@ package handlers
 
 import (
 	"archive/zip"
+	"encoding/json"
 	"go-aethel/system"
+	"net/http"
 	"runtime"
 	"time"
-	"net/http"
-	"encoding/json"
 )
 
 func HandleDiagnosticsExport(w http.ResponseWriter, r *http.Request) {

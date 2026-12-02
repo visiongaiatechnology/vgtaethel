@@ -55,7 +55,7 @@ func EnsureEarthTextureOnDisk() {
 			_ = in.Close()
 			continue
 		}
-		_ = os.MkdirAll(filepath.Dir(dest), 0755)
+		_ = os.MkdirAll(filepath.Dir(dest), 0750)
 		out, err := os.Create(dest)
 		if err != nil {
 			_ = in.Close()

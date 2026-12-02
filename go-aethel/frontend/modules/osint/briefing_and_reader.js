@@ -243,7 +243,10 @@ export async function triggerAIBriefing() {
 
                     markdownText += data.replaceAll("[VGT_NL]", "\n");
                     content.innerHTML = renderIntelligenceMarkdown(markdownText);
-                    overlay.scrollTop = overlay.scrollHeight;
+                    // Keep the live stream in view. In windowed mode the content card scrolls
+                    // itself (the overlay no longer is the scroll container).
+                    content.scrollTop = content.scrollHeight;
+                    if (overlay.scrollHeight > overlay.clientHeight) overlay.scrollTop = overlay.scrollHeight;
                 }
             }
         }

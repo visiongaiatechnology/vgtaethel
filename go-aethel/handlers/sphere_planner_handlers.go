@@ -15,7 +15,10 @@ import (
 // HandleSpherePlans handles listing, creating, and updating plans.
 func HandleSpherePlans(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	getSphereService()
+	if _, sphereErr := getSphereService(); sphereErr != nil {
+		sphereUnavailable(w, sphereErr)
+		return
+	}
 	eng := globalPlanEng
 
 	switch r.Method {
@@ -77,7 +80,10 @@ func HandleSpherePlanTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	getSphereService()
+	if _, sphereErr := getSphereService(); sphereErr != nil {
+		sphereUnavailable(w, sphereErr)
+		return
+	}
 	eng := globalPlanEng
 
 	var req struct {

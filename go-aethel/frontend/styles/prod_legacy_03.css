@@ -1,0 +1,382 @@
+
+#view-chat .input-panel {
+  padding: 14px 24px 18px !important;
+  background: linear-gradient(180deg, rgba(6, 12, 24, 0.2), rgba(4, 8, 16, 0.95)) !important;
+  border-top: 1px solid var(--vgt-border) !important;
+}
+#view-chat .input-panel::before {
+  content: 'CHAT' !important;
+  top: 10px !important;
+  right: 28px !important;
+  color: rgba(147, 244, 255, 0.35) !important;
+  letter-spacing: 0.18em !important;
+}
+#view-chat .input-wrapper {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 8px 10px 8px 8px;
+  border-radius: 18px;
+  border: 1px solid rgba(0, 232, 255, 0.22);
+  background: rgba(0, 0, 0, 0.4);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 8px 28px rgba(0, 0, 0, 0.25);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+#view-chat .input-wrapper:focus-within {
+  border-color: rgba(0, 232, 255, 0.45);
+  box-shadow: 0 0 0 3px rgba(0, 232, 255, 0.1), 0 8px 28px rgba(0, 0, 0, 0.25);
+}
+#view-chat #user-input {
+  flex: 1;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  min-height: 48px !important;
+  height: auto !important;
+  max-height: 160px;
+  padding: 12px 8px !important;
+  font-size: 14px !important;
+  font-family: var(--font-sans) !important;
+  line-height: 1.45 !important;
+  color: var(--vgt-text) !important;
+  resize: none !important;
+}
+#view-chat .mic-button,
+#view-chat .send-button {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  border: 1px solid rgba(0, 232, 255, 0.3);
+  background: rgba(0, 232, 255, 0.08);
+  color: var(--vgt-cyan);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: 0.2s var(--ease-out);
+}
+#view-chat .send-button:hover,
+#view-chat .mic-button:hover {
+  background: rgba(0, 232, 255, 0.18);
+  box-shadow: 0 0 16px rgba(0, 232, 255, 0.2);
+}
+#view-chat .speech-status {
+  margin-top: 10px;
+  font-size: 10px;
+  color: var(--vgt-text-muted);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#view-chat .chat-cartography-button {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--vgt-border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--vgt-text-dim);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  padding: 5px 10px;
+  cursor: pointer;
+  font-family: var(--font-mono);
+}
+#view-chat .chat-cartography-button:hover {
+  color: var(--vgt-cyan);
+  border-color: rgba(0, 232, 255, 0.35);
+}
+#current-task-checklist-panel {
+  margin: 16px 24px 0 !important;
+  padding: 14px 16px !important;
+  border-radius: var(--radius-md) !important;
+  border: 1px solid rgba(0, 232, 255, 0.22) !important;
+  background: rgba(0, 232, 255, 0.04) !important;
+}
+
+/* ── AGENT ──────────────────────────────────────────────────────────────── */
+#view-agent #agent-builder-config-details {
+  border-radius: var(--radius-lg) !important;
+  border: 1px solid var(--vgt-border) !important;
+  background: var(--ds-panel) !important;
+  padding: 14px 16px !important;
+}
+#view-agent #agent-builder-config-details > summary {
+  font-size: 12px !important;
+  letter-spacing: 0.08em !important;
+  color: var(--vgt-cyan) !important;
+  font-weight: 700 !important;
+  list-style: none;
+  padding: 4px 0 8px !important;
+}
+#view-agent #agent-builder-config-details > summary::-webkit-details-marker { display: none; }
+#view-agent #agent-workspace-grid {
+  display: grid !important;
+  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr) !important;
+  gap: 16px !important;
+  min-height: 480px !important;
+}
+#view-agent #agent-workspace-grid > .glass-card {
+  padding: 18px !important;
+  min-height: 0;
+}
+#view-agent #agent-team-task-input,
+#view-agent #agent-user-input,
+#view-agent textarea[id^="agent-prompt"] {
+  border-radius: var(--radius-sm) !important;
+  border: 1px solid var(--vgt-border) !important;
+  background: rgba(0, 0, 0, 0.4) !important;
+  padding: 10px 12px !important;
+}
+#view-agent #agent-chat-output {
+  border-radius: var(--radius-md) !important;
+  border: 1px solid var(--vgt-border) !important;
+  background: rgba(0, 0, 0, 0.28) !important;
+  padding: 14px !important;
+}
+#view-agent #agent-btn-launch-team {
+  border-radius: var(--radius-sm) !important;
+  min-width: 110px;
+  font-weight: 800 !important;
+}
+#view-agent #agent-btn-abort-run {
+  border-radius: var(--radius-sm) !important;
+  font-family: var(--font-mono);
+}
+#view-agent .agent-role-card,
+#view-agent details .glass-card {
+  border-radius: var(--radius-md) !important;
+  border: 1px solid var(--vgt-border) !important;
+  background: rgba(0, 0, 0, 0.22) !important;
+  padding: 14px !important;
+}
+
+/* ── CONTROL (Live Operator) ────────────────────────────────────────────── */
+#view-control .browser-address-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px !important;
+  background: rgba(6, 10, 20, 0.95) !important;
+  border-bottom: 1px solid var(--vgt-border) !important;
+}
+#view-control #browser-url-input {
+  font-size: 12px !important;
+  color: var(--vgt-cyan) !important;
+}
+#view-control .browser-viewport {
+  flex: 1;
+  background:
+    radial-gradient(circle at 50% 40%, rgba(0, 232, 255, 0.04), transparent 50%),
+    #050810 !important;
+  padding: 16px !important;
+}
+#view-control .viewport-placeholder p {
+  color: var(--vgt-text-dim);
+  letter-spacing: 0.08em;
+  font-size: 12px;
+}
+#view-control > .glass-card:last-child {
+  border-radius: 0 !important;
+  border-left: none !important;
+  border-right: none !important;
+  border-bottom: none !important;
+  border-top: 1px solid var(--vgt-border) !important;
+  padding: 14px 22px !important;
+  background: rgba(6, 10, 18, 0.95) !important;
+}
+
+/* ── SETTINGS / PERSONAS / ARCHIVE ──────────────────────────────────────── */
+#view-settings .glass-card,
+#view-personas .glass-card {
+  padding: 22px !important;
+  gap: 14px !important;
+}
+#view-settings input[type="password"],
+#view-settings input[type="text"],
+#view-personas input,
+#view-personas textarea {
+  border-radius: var(--radius-sm) !important;
+  min-height: var(--control-h) !important;
+  padding: 11px 14px !important;
+  font-size: 12px !important;
+}
+#view-settings #settings-btn-save {
+  min-height: 44px !important;
+  font-size: 11px !important;
+}
+#view-settings .ds-status-row,
+#view-settings > .glass-card > div[style*="align-items: center"] {
+  border-radius: var(--radius-md) !important;
+}
+#archive-grid {
+  gap: 16px !important;
+}
+#archive-grid .glass-card,
+.archive-card {
+  border-radius: var(--radius-md) !important;
+  border: 1px solid var(--vgt-border) !important;
+  background: rgba(0, 0, 0, 0.28) !important;
+  transition: border-color 0.2s, transform 0.2s;
+}
+#archive-grid .glass-card:hover,
+.archive-card:hover {
+  border-color: rgba(0, 232, 255, 0.35) !important;
+  transform: translateY(-2px);
+}
+
+/* ── MEMORY / PERSONAL / TASKS / SECURITY / CASE ────────────────────────── */
+#view-memory .glass-card,
+#view-personal .glass-card,
+#view-tasks .glass-card,
+#view-security .glass-card,
+#view-case .glass-card {
+  padding: 20px !important;
+}
+#view-memory input,
+#view-personal input,
+#view-personal textarea,
+#view-tasks input,
+#view-tasks textarea,
+#view-security input,
+#view-case input,
+#view-case textarea {
+  border-radius: var(--radius-sm) !important;
+}
+#view-tasks .task-card,
+#view-memory .memory-item,
+#view-security .audit-row {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--vgt-border);
+  background: rgba(0, 0, 0, 0.25);
+  padding: 12px 14px;
+}
+
+/* Case workspace header reuse GW patterns cleanly */
+#view-case .gw-header {
+  margin-bottom: 4px;
+}
+#view-case .gw-body {
+  gap: 16px !important;
+}
+
+/* ── SPHERE ─────────────────────────────────────────────────────────────── */
+#view-sphere .sphere-toolbar,
+.sphere-topbar,
+.sphere-dock {
+  background: rgba(6, 10, 20, 0.92) !important;
+  border-color: var(--vgt-border) !important;
+}
+#view-sphere .sphere-window {
+  border-radius: var(--radius-lg) !important;
+  border: 1px solid rgba(0, 232, 255, 0.2) !important;
+  box-shadow: var(--shadow-lg) !important;
+  background: rgba(8, 12, 24, 0.96) !important;
+}
+#view-sphere .sphere-window-titlebar,
+#view-sphere .sphere-titlebar {
+  background: linear-gradient(180deg, rgba(0, 232, 255, 0.08), transparent) !important;
+  border-bottom: 1px solid var(--vgt-border) !important;
+}
+
+/* ── NEURAL CORE polish ─────────────────────────────────────────────────── */
+.neural-core-view {
+  background:
+    radial-gradient(ellipse at 50% 15%, rgba(0, 232, 255, 0.08), transparent 50%),
+    radial-gradient(ellipse at 80% 80%, rgba(167, 139, 250, 0.06), transparent 40%),
+    #04080f !important;
+}
+.neural-core-hero {
+  padding: 32px 28px 24px !important;
+  min-height: 360px !important;
+}
+.neural-core-greeting {
+  font-size: clamp(24px, 3.2vw, 36px) !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.01em !important;
+  background: linear-gradient(120deg, #fff 20%, var(--vgt-cyan) 90%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+.neural-core-welcome {
+  border-radius: var(--radius-xl) !important;
+  border: 1px solid var(--vgt-border) !important;
+  background: var(--ds-panel) !important;
+  box-shadow: var(--shadow-md) !important;
+}
+.neural-core-cta-row .cyber-button,
+.neural-core-cta-row button {
+  border-radius: var(--radius-sm) !important;
+  min-height: 40px;
+}
+
+/* ── GLOBAL WATCH page shell consistency ────────────────────────────────── */
+#view-global-watch {
+  background:
+    radial-gradient(ellipse 50% 40% at 40% 30%, rgba(0, 232, 255, 0.04), transparent 55%),
+    #04080f !important;
+}
+#view-global-watch .gw-header {
+  border-bottom: 1px solid var(--vgt-border);
+  background: linear-gradient(180deg, rgba(8, 14, 26, 0.95), rgba(4, 8, 16, 0.85));
+  padding: 12px 16px;
+}
+
+/* ── MODALS (setup / permission / approval) — not splash ────────────────── */
+/* Perf: full-viewport backdrop blur is the single most expensive glass pass. The
+   near-opaque scrim already provides the vignette; the dialog card keeps its blur. */
+.modal-overlay:not(.startup-splash) {
+  background: radial-gradient(ellipse 130% 90% at 50% 0%, rgba(7, 14, 26, 0.86), rgba(2, 4, 10, 0.92)) !important;
+  backdrop-filter: none !important;
+}
+.setup-card,
+.security-gate-card,
+.permission-command-center,
+.run-approval-panel {
+  border-radius: var(--radius-xl) !important;
+  border: 1px solid var(--vgt-border-strong) !important;
+  box-shadow: var(--shadow-lg), var(--shadow-glow-cyan) !important;
+  background: linear-gradient(160deg, rgba(12, 18, 34, 0.98), rgba(6, 8, 18, 0.99)) !important;
+}
+.setup-card h2 {
+  letter-spacing: 0.18em !important;
+}
+.setup-card .input-group input,
+.modal-overlay input,
+.modal-overlay textarea,
+.modal-overlay select {
+  border-radius: var(--radius-sm) !important;
+  min-height: var(--control-h);
+  border: 1px solid var(--vgt-border) !important;
+  background: rgba(0, 0, 0, 0.45) !important;
+  padding: 10px 12px !important;
+}
+
+/* Toasts */
+.aethel-toast,
+#aethel-toast-host .toast {
+  border-radius: var(--radius-md) !important;
+  border: 1px solid var(--vgt-border) !important;
+  background: rgba(8, 12, 22, 0.96) !important;
+  box-shadow: var(--shadow-md) !important;
+  font-size: 12px !important;
+}
+
+/* Scrollbars app-wide in main UI */
+#app-container *::-webkit-scrollbar { width: 8px; height: 8px; }
+#app-container *::-webkit-scrollbar-track { background: transparent; }
+#app-container *::-webkit-scrollbar-thumb {
+  background: linear-gradient(var(--vgt-cyan), var(--vgt-purple));
+  border-radius: 99px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* Focus visibility for keyboard users */
+#app-container button:focus-visible,
+#app-container a:focus-visible,
+#app-container input:focus-visible,
+#app-container textarea:focus-visible,
+#app-container select:focus-visible {
+  outline: 2px solid rgba(0, 232, 255, 0.55);
+  outline-offset: 2px;
+}

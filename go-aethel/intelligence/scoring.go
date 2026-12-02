@@ -22,14 +22,14 @@ func (se *ScoringEngine) ComputeRiskScore(events []Event, lastUpdated time.Time)
 	score := RiskScore{
 		LastUpdated: time.Now().UTC(),
 	}
-	
+
 	if len(events) == 0 {
 		return score
 	}
 
 	var geopotRisk, conflictRisk, cyberRisk, infraRisk, ecoRisk float64
 	var geopotCount, conflictCount, cyberCount, infraCount, ecoCount int
-	
+
 	drivers := []string{}
 	now := time.Now().UTC()
 
@@ -38,10 +38,10 @@ func (se *ScoringEngine) ComputeRiskScore(events []Event, lastUpdated time.Time)
 		if dt < 0 {
 			dt = 0
 		}
-		
+
 		// Freshness decay factor: F = e^(-lambda * dt)
 		freshness := math.Exp(-se.decayLambda * dt)
-		
+
 		// Severity factor: Low=1.0, Medium=1.5, High=2.5
 		sevMultiplier := 1.0
 		switch ev.Severity {
@@ -50,16 +50,16 @@ func (se *ScoringEngine) ComputeRiskScore(events []Event, lastUpdated time.Time)
 		case "high":
 			sevMultiplier = 2.5
 		}
-		
+
 		// Confidence multiplier (0.0 to 1.0)
 		confMultiplier := float64(ev.Confidence) / 100.0
 		if confMultiplier <= 0 {
 			confMultiplier = 0.5
 		}
-		
+
 		// Event score contributions
 		weight := 10.0
-		
+
 		switch ev.Domain {
 		case "geo":
 			weight = 10.0
@@ -104,7 +104,7 @@ func (se *ScoringEngine) ComputeRiskScore(events []Event, lastUpdated time.Time)
 	score.CyberRisk = math.Min(100.0, cyberRisk)
 	score.InfrastructureRisk = math.Min(100.0, infraRisk)
 	score.EconomicRisk = math.Min(100.0, ecoRisk)
-	
+
 	// Fill additional spec dimensions (conservative propagation from existing signals)
 	score.FinancialRisk = math.Min(100.0, score.EconomicRisk*0.85)
 	score.EnergyRisk = math.Min(100.0, score.InfrastructureRisk*0.65)
@@ -131,10 +131,10 @@ func (se *ScoringEngine) ComputeRiskScore(events []Event, lastUpdated time.Time)
 	if score.EnergyRisk > maxRisk {
 		maxRisk = score.EnergyRisk
 	}
-	
+
 	avgRisk := (score.GeopoliticalRisk + score.ConflictRisk + score.CyberRisk + score.InfrastructureRisk + score.EconomicRisk +
 		score.EnergyRisk + score.SupplyChainRisk) / 7.0
-	
+
 	// S_overall = 0.6 * max(S_dim) + 0.4 * avg(S_dim)
 	score.OverallRisk = math.Min(100.0, 0.6*maxRisk+0.4*avgRisk)
 	score.Confidence = 82
@@ -143,9 +143,9 @@ func (se *ScoringEngine) ComputeRiskScore(events []Event, lastUpdated time.Time)
 		score.PrimaryDrivers = []string{"No high-severity recent signals in region"}
 	}
 	score.MissingData = []string{"Limited source diversity", "No operator-provided signals yet"}
-	
+
 	// Default trend; Ingest overrides based on risk delta when prior score exists.
 	score.Trend = "stable"
-	
+
 	return score
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -64,6 +65,29 @@ func (e *Engine) CreateProject(title string, description string, tags []string) 
 	return proj, nil
 }
 
+// ListProjects returns every live research project, newest first.
+//
+// It existed only as a store scan in the HTTP handler; the dashboard and any other caller
+// need the same projection, so it lives next to CreateProject.
+func (e *Engine) ListProjects() ([]*sphere.ResearchProject, error) {
+	if e == nil || e.store == nil {
+		return nil, errors.New("research: engine is not initialised")
+	}
+	objects := e.store.List(sphere.TypeProject, "", "")
+	projects := make([]*sphere.ResearchProject, 0, len(objects))
+	for _, object := range objects {
+		var project sphere.ResearchProject
+		if err := json.Unmarshal(object.Data, &project); err != nil {
+			continue
+		}
+		projects = append(projects, &project)
+	}
+	sort.SliceStable(projects, func(left, right int) bool {
+		return projects[left].UpdatedAt.After(projects[right].UpdatedAt)
+	})
+	return projects, nil
+}
+
 // AddClip adds an extracted evidence snippet or citation to a research project.
 func (e *Engine) AddClip(projectID string, title string, sourceURL string, sourceTitle string, extractedText string, keyTakeaway string, provenance string) (*sphere.ResearchItem, error) {
 	if strings.TrimSpace(title) == "" {
@@ -87,7 +111,10 @@ func (e *Engine) AddClip(projectID string, title string, sourceURL string, sourc
 		KeyTakeaway:   keyTakeaway,
 		Provenance:    provenance,
 		CapturedAt:    now,
-		Confidence:    "HIGH",
+		// Capturing a clip says nothing about how reliable it is. Stamping "HIGH"
+		// here fabricated an assessment for every source, including the ones that
+		// carry no provenance at all.
+		Confidence: sphere.ConfidenceUnassessed,
 	}
 
 	data, err := json.Marshal(item)
@@ -122,7 +149,12 @@ func (e *Engine) AddClip(projectID string, title string, sourceURL string, sourc
 				if pData, err2 := json.Marshal(proj); err2 == nil {
 					projObj.Data = pData
 					projObj.Summary = fmt.Sprintf("%s · %d Quellen", proj.Description, proj.ItemCount)
-					_ = e.store.Put(projObj)
+					// The clip itself is already stored above; this write is the project's
+					// source counter. Reporting success while the counter silently stayed
+					// behind would leave the project claiming fewer sources than it holds.
+					if err := e.store.Put(projObj); err != nil {
+						return nil, fmt.Errorf("update project %s item count: %w", projectID, err)
+					}
 				}
 			}
 		}

@@ -1,0 +1,382 @@
+.b-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+}
+.b-dot.red { background: var(--vgt-red); }
+.b-dot.yellow { background: var(--vgt-orange); }
+.b-dot.green { background: var(--vgt-green); }
+
+.browser-tab-title {
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    color: var(--vgt-text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+}
+
+.browser-address-bar {
+    background: rgba(5, 3, 15, 0.5);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    padding: 8px 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.lock-icon {
+    opacity: 0.5;
+    flex-shrink: 0;
+}
+
+#browser-url-input {
+    flex-grow: 1;
+    background: rgba(0, 0, 0, 0.4);
+    border: 1px solid rgba(255, 255, 255, 0.04);
+    border-radius: 4px;
+    padding: 6px 12px;
+    font-size: 10px;
+    color: var(--vgt-cyan);
+    outline: none;
+    pointer-events: none;
+    letter-spacing: 0.05em;
+}
+
+.browser-indicator {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+.browser-viewport {
+    flex-grow: 1;
+    background: rgba(0, 0, 0, 0.2);
+    position: relative;
+    overflow-y: auto;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 10px;
+}
+
+.viewport-placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    color: var(--vgt-text-dim);
+    font-size: 10px;
+    letter-spacing: 0.1em;
+}
+
+#browser-screenshot {
+    max-width: 100%;
+    height: auto;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    object-fit: contain;
+    animation: browserFade 0.5s ease;
+}
+
+@keyframes browserFade {
+    from { opacity: 0; transform: scale(0.98); }
+    to { opacity: 1; transform: scale(1); }
+}
+
+/* Call Link HUD Pulsing Mode */
+#btn-voice-link.active {
+    border-color: var(--vgt-red) !important;
+    color: var(--vgt-red) !important;
+    background: rgba(255, 0, 79, 0.07) !important;
+    box-shadow: 0 0 15px rgba(255, 0, 79, 0.25) !important;
+    animation: activeCallIndicator 1.5s infinite alternate ease-in-out;
+}
+
+@keyframes activeCallIndicator {
+    0% { transform: scale(0.98); box-shadow: 0 0 5px rgba(255, 0, 79, 0.1); }
+    100% { transform: scale(1.05); box-shadow: 0 0 15px rgba(255, 0, 79, 0.4); }
+}
+
+/* --- Voice Sphere & Tab Styles --- */
+.browser-tab-buttons {
+    display: flex;
+    gap: 4px;
+}
+
+.tab-btn {
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 4px;
+    color: var(--vgt-text-dim);
+    font-family: var(--font-mono);
+    font-size: 8px;
+    padding: 4px 10px;
+    cursor: pointer;
+    letter-spacing: 0.08em;
+    font-weight: 700;
+    transition: all 0.3s;
+}
+
+.tab-btn:hover {
+    color: #fff;
+    border-color: rgba(255, 255, 255, 0.2);
+}
+
+.tab-btn.active {
+    border-color: var(--vgt-cyan);
+    color: var(--vgt-cyan);
+    background: rgba(0, 240, 255, 0.04);
+    box-shadow: 0 0 10px rgba(0, 240, 255, 0.15);
+}
+
+.sphere-wrapper {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+
+/* Morphing Glowing Neural Sphere */
+.voice-sphere {
+    width: 160px;
+    height: 160px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, rgba(0, 240, 255, 0.8) 0%, rgba(157, 78, 221, 0.5) 40%, rgba(4, 2, 10, 0.9) 100%);
+    box-shadow: 
+        0 0 45px rgba(0, 240, 255, 0.3),
+        0 0 90px rgba(157, 78, 221, 0.2),
+        inset 0 0 30px rgba(255, 255, 255, 0.2);
+    position: relative;
+    animation: sphereIdle 6s infinite ease-in-out alternate;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.5s ease-in-out;
+}
+
+.sphere-inner {
+    width: 80%;
+    height: 80%;
+    border-radius: 50%;
+    background: radial-gradient(circle at 70% 70%, rgba(157, 78, 221, 0.6) 0%, rgba(0, 240, 255, 0.2) 50%, transparent 100%);
+    filter: blur(10px);
+    animation: spherePulseInner 3s infinite ease-in-out alternate;
+}
+
+@keyframes sphereIdle {
+    0% {
+        transform: scale(0.96) rotate(0deg);
+        border-radius: 42% 58% 70% 30% / 45% 45% 55% 55%;
+        box-shadow: 0 0 40px rgba(0, 240, 255, 0.3), 0 0 80px rgba(157, 78, 221, 0.2);
+    }
+    50% {
+        transform: scale(1.04) rotate(180deg);
+        border-radius: 70% 30% 52% 48% / 60% 40% 60% 40%;
+        box-shadow: 0 0 60px rgba(157, 78, 221, 0.4), 0 0 100px rgba(0, 240, 255, 0.3);
+    }
+    100% {
+        transform: scale(0.96) rotate(360deg);
+        border-radius: 42% 58% 70% 30% / 45% 45% 55% 55%;
+        box-shadow: 0 0 40px rgba(0, 240, 255, 0.3), 0 0 80px rgba(157, 78, 221, 0.2);
+    }
+}
+
+@keyframes spherePulseInner {
+    0% { transform: scale(0.85) translate(-5px, -5px); }
+    100% { transform: scale(1.15) translate(5px, 5px); }
+}
+
+/* Active listening animation style */
+.voice-sphere.listening {
+    animation: sphereListening 1.8s infinite ease-in-out alternate;
+    background: radial-gradient(circle at 35% 35%, rgba(0, 240, 255, 0.95) 0%, rgba(57, 255, 20, 0.6) 40%, rgba(4, 2, 10, 0.95) 100%);
+    box-shadow: 
+        0 0 50px rgba(0, 240, 255, 0.6),
+        0 0 90px rgba(57, 255, 20, 0.4);
+}
+
+@keyframes sphereListening {
+    0% {
+        transform: scale(1) rotate(0deg);
+        border-radius: 35% 65% 55% 45% / 48% 38% 62% 52%;
+    }
+    100% {
+        transform: scale(1.1) rotate(180deg);
+        border-radius: 65% 35% 45% 55% / 38% 48% 52% 62%;
+    }
+}
+
+/* Active speaking (AI outputting) animation style */
+.voice-sphere.speaking {
+    animation: sphereSpeaking 0.5s infinite ease-in-out alternate;
+    background: radial-gradient(circle at 35% 35%, rgba(157, 78, 221, 0.95) 0%, rgba(255, 0, 79, 0.7) 40%, rgba(4, 2, 10, 0.95) 100%);
+    box-shadow: 
+        0 0 65px rgba(157, 78, 221, 0.6),
+        0 0 120px rgba(255, 0, 79, 0.5);
+}
+
+@keyframes sphereSpeaking {
+    0% {
+        transform: scale(1.05) rotate(0deg);
+        border-radius: 40% 60% 40% 60% / 50% 50% 50% 50%;
+    }
+    50% {
+        transform: scale(0.95) rotate(90deg);
+        border-radius: 60% 40% 60% 40% / 40% 60% 40% 60%;
+    }
+    100% {
+        transform: scale(1.15) rotate(180deg);
+        border-radius: 30% 70% 30% 70% / 70% 30% 70% 30%;
+    }
+}
+
+/* --- Cyber Markdown Tables --- */
+.cyber-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 16px 0;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    border: 1px solid var(--vgt-border);
+    background: rgba(0, 0, 0, 0.4);
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.cyber-table th {
+    background: rgba(0, 240, 255, 0.08);
+    color: var(--vgt-cyan);
+    border-bottom: 1px solid rgba(0, 240, 255, 0.25);
+    border-right: 1px solid rgba(0, 240, 255, 0.15);
+    padding: 8px 12px;
+    text-align: left;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.cyber-table th:last-child {
+    border-right: none;
+}
+
+.cyber-table td {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    border-right: 1px solid rgba(255, 255, 255, 0.04);
+    padding: 8px 12px;
+    color: #e2e8f0;
+}
+
+.cyber-table td:last-child {
+    border-right: none;
+}
+
+.cyber-table tr:hover {
+    background: rgba(0, 240, 255, 0.03);
+}
+
+/* Tabellen-Styling für Markdown-generierte Tabellen (marked.js) */
+.msg-body table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 12px 0;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    border: 1px solid var(--vgt-border);
+    background: rgba(0, 0, 0, 0.3);
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.msg-body th {
+    background: rgba(0, 240, 255, 0.08);
+    color: var(--vgt-cyan);
+    border-bottom: 1px solid rgba(0, 240, 255, 0.25);
+    border-right: 1px solid rgba(0, 240, 255, 0.15);
+    padding: 6px 10px;
+    text-align: left;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-size: 9px;
+}
+
+.msg-body th:last-child {
+    border-right: none;
+}
+
+.msg-body td {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    border-right: 1px solid rgba(255, 255, 255, 0.04);
+    padding: 6px 10px;
+    color: #e2e8f0;
+}
+
+.msg-body td:last-child {
+    border-right: none;
+}
+
+.msg-body tr:hover {
+    background: rgba(0, 240, 255, 0.03);
+}
+
+/* --- Kernel Log Table Stylings --- */
+.log-op-badge {
+    display: inline-block;
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-size: 8px;
+    font-weight: 700;
+    color: #000;
+}
+.log-op-badge.WRITE { background: var(--vgt-purple); color: #fff; }
+.log-op-badge.READ { background: var(--vgt-cyan); }
+.log-op-badge.EXEC { background: var(--vgt-orange); }
+.log-op-badge.BROWSER { background: var(--vgt-green); }
+.log-op-badge.SECURITY_BLOCK { background: var(--vgt-red); color: #fff; }
+.log-op-badge.SECURITY_OVERRIDE { background: #ffea00; }
+
+.log-status {
+    font-weight: 700;
+}
+.log-status.SUCCESS { color: var(--vgt-green); }
+.log-status.PENDING { color: var(--vgt-cyan); }
+.log-status.BLOCKED { color: var(--vgt-red); }
+.log-status.OVERRIDDEN { color: #ffea00; }
+.log-status.ERROR { color: var(--vgt-red); }
+
+/* --- Session Items (Archive) --- */
+.session-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 10px;
+    border: 1px solid rgba(255, 255, 255, 0.04);
+    background: rgba(0, 0, 0, 0.25);
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 9px;
+    color: var(--vgt-text-dim);
+    transition: all 0.2s ease-in-out;
+}
+.session-item:hover {
+    border-color: rgba(0, 240, 255, 0.35);
+    background: rgba(0, 240, 255, 0.03);
+    color: #ffffff;
+}
+.session-item.active {
+    border-color: var(--vgt-cyan);
+    background: rgba(0, 240, 255, 0.1);
+    color: var(--vgt-cyan);
+    box-shadow: 0 0 8px rgba(0, 240, 255, 0.15);
+}
+.session-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 140px;
+    display: inline-block;
+}

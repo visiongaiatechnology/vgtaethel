@@ -176,4 +176,11 @@ func TestDispatchSendToResearch(t *testing.T) {
 	if obj.Type != TypeResearchItem {
 		t.Fatalf("expected research item type, got %s", obj.Type)
 	}
+	var item ResearchItem
+	if err := json.Unmarshal(obj.Data, &item); err != nil {
+		t.Fatalf("decode research item: %v", err)
+	}
+	if item.Confidence != ConfidenceUnassessed {
+		t.Fatalf("transferred clip claims confidence %q; no assessment was made", item.Confidence)
+	}
 }

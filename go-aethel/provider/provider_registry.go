@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"go-aethel/security"
 )
 
 // ModelSpec is the authoritative model contract shared by UI, chat, cost
@@ -66,23 +68,48 @@ func NewProviderRegistry() *ProviderRegistry {
 
 func defaultModelSpecs() []ModelSpec {
 	// Pricing/capabilities are data, deliberately isolated from transport code.
-	// OpenAI GPT-5 values follow the current official model catalog.
+	//
+	// Updated to the current provider generations. The ID prefix decides the transport:
+	// chat_handlers.go routes "deepseek/", "gemini/", "claude/", "openai-native/" and
+	// "ollama/" to their vendor endpoints and sends everything else to Groq — so
+	// "openai/gpt-oss-*" and "qwen/*" are Groq models, while "openai-native/*" are not.
+	//
+	// Cached-input pricing follows each vendor's published cache-read discount where the
+	// vendor does not publish a standalone figure: Anthropic and OpenAI bill cache reads
+	// at 10% of the input rate.
 	return []ModelSpec{
-		{ID: "deepseek/deepseek-v4-flash", Name: "DeepSeek V4 Flash (Thinking)", Provider: "DeepSeek", Tier: "Diamond", InputCostPerMTok: .14, OutputCostPerMTok: .28, CachedCostPerMTok: .0028, ContextTokens: 1000000, MaxOutputTokens: 32000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"none", "high", "max"}, DefaultReasoning: "high", DefaultRunBudget: 2},
-		{ID: "deepseek/deepseek-v4-pro", Name: "DeepSeek V4 Pro (Thinking)", Provider: "DeepSeek", Tier: "Diamond", InputCostPerMTok: .435, OutputCostPerMTok: .87, CachedCostPerMTok: .003625, ContextTokens: 1000000, MaxOutputTokens: 32000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"none", "high", "max"}, DefaultReasoning: "high", DefaultRunBudget: 4},
-		{ID: "openai/gpt-oss-120b", Name: "GPT OSS 120B (Logic Core)", Provider: "Groq", Tier: "Diamond", InputCostPerMTok: .15, OutputCostPerMTok: .60, ContextTokens: 131072, MaxOutputTokens: 16384, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high"}, DefaultReasoning: "medium", DefaultRunBudget: 2},
-		{ID: "openai/gpt-oss-20b", Name: "GPT OSS 20B (Safety Core)", Provider: "Groq", Tier: "Platinum", InputCostPerMTok: .075, OutputCostPerMTok: .30, ContextTokens: 131072, MaxOutputTokens: 16384, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high"}, DefaultReasoning: "low", DefaultRunBudget: 1},
-		{ID: "qwen/qwen3.6-27b", Name: "Qwen 3.6 27B", Provider: "Groq", Tier: "Platinum", InputCostPerMTok: .08, OutputCostPerMTok: .12, ContextTokens: 131072, MaxOutputTokens: 16384, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"none", "default"}, DefaultReasoning: "none", DefaultRunBudget: 1},
-		{ID: "openai-native/gpt-5.6-sol", Name: "GPT-5.6 Sol", Provider: "OpenAI", Tier: "Diamond", InputCostPerMTok: 5, OutputCostPerMTok: 30, CachedCostPerMTok: .5, ContextTokens: 1050000, MaxOutputTokens: 128000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"none", "low", "medium", "high", "xhigh", "max"}, DefaultReasoning: "medium", DefaultRunBudget: 10},
-		{ID: "openai-native/gpt-5.6-terra", Name: "GPT-5.6 Terra", Provider: "OpenAI", Tier: "Diamond", InputCostPerMTok: 2.5, OutputCostPerMTok: 15, CachedCostPerMTok: .25, ContextTokens: 1050000, MaxOutputTokens: 128000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"none", "low", "medium", "high", "xhigh", "max"}, DefaultReasoning: "medium", DefaultRunBudget: 6},
-		{ID: "openai-native/gpt-5.6-luna", Name: "GPT-5.6 Luna", Provider: "OpenAI", Tier: "Platinum", InputCostPerMTok: 1, OutputCostPerMTok: 6, CachedCostPerMTok: .1, ContextTokens: 1050000, MaxOutputTokens: 128000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"none", "low", "medium", "high", "xhigh", "max"}, DefaultReasoning: "low", DefaultRunBudget: 3},
-		{ID: "gemini/gemini-3.5-flash", Name: "Gemini 3.5 Flash", Provider: "Gemini", Tier: "Gold", InputCostPerMTok: 1.5, OutputCostPerMTok: 9, CachedCostPerMTok: .15, ContextTokens: 1000000, MaxOutputTokens: 32000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"minimal", "low", "medium", "high"}, DefaultReasoning: "medium", DefaultRunBudget: 3},
-		{ID: "gemini/gemini-3.1-flash-lite", Name: "Gemini 3.1 Flash-Lite", Provider: "Gemini", Tier: "Gold", InputCostPerMTok: .25, OutputCostPerMTok: 1.5, CachedCostPerMTok: .025, ContextTokens: 1000000, MaxOutputTokens: 32000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"minimal", "low", "medium", "high"}, DefaultReasoning: "low", DefaultRunBudget: 1},
-		{ID: "gemini/gemini-3.1-pro-preview", Name: "Gemini 3.1 Pro Preview", Provider: "Gemini", Tier: "Diamond", InputCostPerMTok: 2, OutputCostPerMTok: 12, CachedCostPerMTok: .2, ContextTokens: 1000000, MaxOutputTokens: 64000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"minimal", "low", "medium", "high"}, DefaultReasoning: "high", DefaultRunBudget: 6},
-		{ID: "claude/claude-fable-5", Name: "Claude Fable 5 (Reasoning)", Provider: "Claude", Tier: "Diamond", InputCostPerMTok: 10, OutputCostPerMTok: 50, CachedCostPerMTok: 1, ContextTokens: 200000, MaxOutputTokens: 64000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high", "xhigh", "max"}, DefaultReasoning: "high", DefaultRunBudget: 10},
-		{ID: "claude/claude-opus-4-8", Name: "Claude Opus 4.8", Provider: "Claude", Tier: "Diamond", InputCostPerMTok: 5, OutputCostPerMTok: 25, CachedCostPerMTok: .5, ContextTokens: 200000, MaxOutputTokens: 64000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high", "xhigh", "max"}, DefaultReasoning: "high", DefaultRunBudget: 8},
-		{ID: "claude/claude-sonnet-4-6", Name: "Claude Sonnet 4.6", Provider: "Claude", Tier: "Platinum", InputCostPerMTok: 3, OutputCostPerMTok: 15, CachedCostPerMTok: .3, ContextTokens: 200000, MaxOutputTokens: 64000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high", "max"}, DefaultReasoning: "medium", DefaultRunBudget: 5},
-		{ID: "claude/claude-haiku-4-5", Name: "Claude Haiku 4.5", Provider: "Claude", Tier: "Gold", InputCostPerMTok: 1, OutputCostPerMTok: 5, CachedCostPerMTok: .1, ContextTokens: 200000, MaxOutputTokens: 16000, SupportsTools: true, SupportsVision: true, DefaultRunBudget: 2},
+		// ── DeepSeek ──────────────────────────────────────────────────────────
+		{ID: "deepseek/deepseek-flash", Name: "DeepSeek Flash (V4.1)", Provider: "DeepSeek", Tier: "Diamond", InputCostPerMTok: .3, OutputCostPerMTok: 1.2, CachedCostPerMTok: .006, ContextTokens: 1000000, MaxOutputTokens: 32000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"none", "low", "high", "max"}, DefaultReasoning: "high", DefaultRunBudget: 2},
+		{ID: "deepseek/deepseek-v4-pro", Name: "DeepSeek V4 Pro", Provider: "DeepSeek", Tier: "Diamond", InputCostPerMTok: 1.32, OutputCostPerMTok: 3.96, CachedCostPerMTok: .044, ContextTokens: 1000000, MaxOutputTokens: 65536, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"none", "low", "high", "max"}, DefaultReasoning: "high", DefaultRunBudget: 4},
+		// ── Groq ──────────────────────────────────────────────────────────────
+		{ID: "qwen/qwen3.8-27b", Name: "Qwen 3.8 27B", Provider: "Groq", Tier: "Platinum", InputCostPerMTok: .80, OutputCostPerMTok: 4.00, ContextTokens: 131072, MaxOutputTokens: 16384, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"none", "default", "low", "medium", "high"}, DefaultReasoning: "none", DefaultRunBudget: 2},
+		{ID: "openai/gpt-oss-120b", Name: "GPT OSS 120B (Logic Core)", Provider: "Groq", Tier: "Platinum", InputCostPerMTok: .15, OutputCostPerMTok: .60, ContextTokens: 131072, MaxOutputTokens: 65536, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high"}, DefaultReasoning: "medium", DefaultRunBudget: 2},
+		{ID: "openai/gpt-oss-20b", Name: "GPT OSS 20B (Safety Core)", Provider: "Groq", Tier: "Gold", InputCostPerMTok: .075, OutputCostPerMTok: .30, ContextTokens: 131072, MaxOutputTokens: 65536, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high"}, DefaultReasoning: "medium", DefaultRunBudget: 1},
+		{ID: "llama-3.3-70b-versatile", Name: "Llama 3.3 70B Versatile (Groq)", Provider: "Groq", Tier: "Gold", InputCostPerMTok: .59, OutputCostPerMTok: .79, ContextTokens: 131072, MaxOutputTokens: 32768, SupportsTools: true, SupportsVision: false, SupportsReasoning: false, ReasoningOptions: nil, DefaultReasoning: "none", DefaultRunBudget: 2},
+		{ID: "llama-3.1-8b-instant", Name: "Llama 3.1 8B Instant (Groq)", Provider: "Groq", Tier: "Silver", InputCostPerMTok: .05, OutputCostPerMTok: .08, ContextTokens: 131072, MaxOutputTokens: 131072, SupportsTools: true, SupportsVision: false, SupportsReasoning: false, ReasoningOptions: nil, DefaultReasoning: "none", DefaultRunBudget: 1},
+		// ── OpenAI ────────────────────────────────────────────────────────────
+		{ID: "openai-native/gpt-6.2-astra", Name: "GPT-6.2 Astra", Provider: "OpenAI", Tier: "Diamond", InputCostPerMTok: 8, OutputCostPerMTok: 40, CachedCostPerMTok: .40, ContextTokens: 1050000, MaxOutputTokens: 128000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high", "xhigh", "max"}, DefaultReasoning: "", DefaultRunBudget: 12},
+		{ID: "openai-native/gpt-6.2-sol", Name: "GPT-6.2 Sol", Provider: "OpenAI", Tier: "Diamond", InputCostPerMTok: 2, OutputCostPerMTok: 10, CachedCostPerMTok: .10, ContextTokens: 1050000, MaxOutputTokens: 128000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high", "xhigh", "max"}, DefaultReasoning: "medium", DefaultRunBudget: 5},
+		{ID: "openai-native/gpt-6.1-terra", Name: "GPT-6.1 Terra", Provider: "OpenAI", Tier: "Diamond", InputCostPerMTok: 1, OutputCostPerMTok: 5, CachedCostPerMTok: .05, ContextTokens: 1050000, MaxOutputTokens: 128000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"none", "low", "medium", "high", "xhigh", "max"}, DefaultReasoning: "medium", DefaultRunBudget: 3},
+		{ID: "openai-native/gpt-6-astra", Name: "GPT-6 Astra", Provider: "OpenAI", Tier: "Diamond", InputCostPerMTok: 10, OutputCostPerMTok: 50, CachedCostPerMTok: 1, ContextTokens: 1050000, MaxOutputTokens: 128000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high", "xhigh", "max"}, DefaultReasoning: "", DefaultRunBudget: 12},
+		{ID: "openai-native/gpt-6.1-sol", Name: "GPT-6.1 Sol", Provider: "OpenAI", Tier: "Diamond", InputCostPerMTok: 2, OutputCostPerMTok: 10, CachedCostPerMTok: .10, ContextTokens: 1050000, MaxOutputTokens: 128000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high", "xhigh", "max"}, DefaultReasoning: "medium", DefaultRunBudget: 5},
+		{ID: "openai-native/gpt-6-luna", Name: "GPT-6 Luna", Provider: "OpenAI", Tier: "Platinum", InputCostPerMTok: .1, OutputCostPerMTok: .5, CachedCostPerMTok: .01, ContextTokens: 1050000, MaxOutputTokens: 128000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"none", "low", "medium", "high", "xhigh", "max"}, DefaultReasoning: "medium", DefaultRunBudget: 2},
+		// ── Gemini ────────────────────────────────────────────────────────────
+		// Promotional input/output rates run through 2026-12-31 and double on 2027-01-01.
+		// The registry carries the current rate; the renewal is recorded here so the next
+		// person to touch this table knows the figure has an expiry.
+		{ID: "gemini/gemini-4-argon", Name: "Gemini 4 Argon", Provider: "Gemini", Tier: "Diamond", InputCostPerMTok: 4, OutputCostPerMTok: 20, CachedCostPerMTok: .20, ContextTokens: 1048576, MaxOutputTokens: 65536, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high", "xhigh"}, DefaultReasoning: "medium", DefaultRunBudget: 8},
+		{ID: "gemini/gemini-4-carbon", Name: "Gemini 4 Carbon", Provider: "Gemini", Tier: "Diamond", InputCostPerMTok: 4, OutputCostPerMTok: 20, CachedCostPerMTok: .20, ContextTokens: 1048576, MaxOutputTokens: 65536, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high"}, DefaultReasoning: "high", DefaultRunBudget: 8},
+		{ID: "gemini/gemini-4-neon", Name: "Gemini 4 Neon", Provider: "Gemini", Tier: "Diamond", InputCostPerMTok: 3, OutputCostPerMTok: 15, CachedCostPerMTok: .15, ContextTokens: 1048576, MaxOutputTokens: 65536, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high", "xhigh"}, DefaultReasoning: "high", DefaultRunBudget: 6},
+		{ID: "gemini/gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", Provider: "Gemini", Tier: "Platinum", InputCostPerMTok: 1.5, OutputCostPerMTok: 7.5, CachedCostPerMTok: .075, ContextTokens: 1048576, MaxOutputTokens: 65536, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high"}, DefaultReasoning: "medium", DefaultRunBudget: 3},
+		{ID: "gemini/gemini-3.8-flash", Name: "Gemini 3.8 Flash", Provider: "Gemini", Tier: "Diamond", InputCostPerMTok: .75, OutputCostPerMTok: 3.75, CachedCostPerMTok: .075, ContextTokens: 1048576, MaxOutputTokens: 65536, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high"}, DefaultReasoning: "medium", DefaultRunBudget: 3},
+		// ── Claude ────────────────────────────────────────────────────────────
+		{ID: "claude/claude-fable-5-2", Name: "Claude Fable 5.2", Provider: "Claude", Tier: "Diamond", InputCostPerMTok: 8, OutputCostPerMTok: 40, CachedCostPerMTok: .20, ContextTokens: 1000000, MaxOutputTokens: 128000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high", "xhigh", "max"}, DefaultReasoning: "high", DefaultRunBudget: 12},
+		{ID: "claude/claude-sonnet-5-5", Name: "Claude Sonnet 5.5", Provider: "Claude", Tier: "Diamond", InputCostPerMTok: 2, OutputCostPerMTok: 10, CachedCostPerMTok: .2, ContextTokens: 1000000, MaxOutputTokens: 128000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high", "xhigh", "max"}, DefaultReasoning: "high", DefaultRunBudget: 5},
+		{ID: "claude/claude-opus-5-5", Name: "Claude Opus 5.5", Provider: "Claude", Tier: "Diamond", InputCostPerMTok: 4, OutputCostPerMTok: 20, CachedCostPerMTok: .20, ContextTokens: 1000000, MaxOutputTokens: 128000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high", "xhigh", "max"}, DefaultReasoning: "medium", DefaultRunBudget: 8},
+		{ID: "claude/claude-fable-5-1", Name: "Claude Fable 5.1", Provider: "Claude", Tier: "Diamond", InputCostPerMTok: 10, OutputCostPerMTok: 50, CachedCostPerMTok: .25, ContextTokens: 1000000, MaxOutputTokens: 128000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high", "xhigh", "max"}, DefaultReasoning: "high", DefaultRunBudget: 12},
+		{ID: "claude/claude-haiku-5-5", Name: "Claude Haiku 5.5", Provider: "Claude", Tier: "Platinum", InputCostPerMTok: .10, OutputCostPerMTok: .50, CachedCostPerMTok: .01, ContextTokens: 1000000, MaxOutputTokens: 128000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: []string{"low", "medium", "high"}, DefaultReasoning: "medium", DefaultRunBudget: 2},
+		{ID: "claude/claude-haiku-4-5-20251001", Name: "Claude Haiku 4.5", Provider: "Claude", Tier: "Gold", InputCostPerMTok: 1, OutputCostPerMTok: 5, CachedCostPerMTok: .1, ContextTokens: 200000, MaxOutputTokens: 64000, SupportsTools: true, SupportsVision: true, SupportsReasoning: true, ReasoningOptions: nil, DefaultReasoning: "none", DefaultRunBudget: 2},
 	}
 }
 
@@ -93,7 +120,13 @@ func (r *ProviderRegistry) Resolve(modelID string) (ModelSpec, bool) {
 		return spec, true
 	}
 	if strings.HasPrefix(modelID, "ollama/") && modelID != "ollama/local-fallback" {
+		if probed, ok := LookupOllamaModelSpec(modelID); ok {
+			return probed, true
+		}
 		return ModelSpec{ID: modelID, Name: strings.TrimPrefix(modelID, "ollama/"), Provider: "Ollama", Tier: "Local", ContextTokens: 32768, MaxOutputTokens: 8192, DefaultRunBudget: 0}, true
+	}
+	if strings.HasPrefix(modelID, "local-openai/") {
+		return ResolveLocalOpenAIModel(modelID)
 	}
 	return ModelSpec{}, false
 }
@@ -207,7 +240,13 @@ func (r *ProviderRegistry) RefreshAvailableModels(ctx context.Context, app KeyPr
 		wg.Add(1)
 		go func(target discoveryTarget) {
 			defer wg.Done()
-			results <- discoverProviderModels(ctx, target)
+			var discovered []ModelSpec
+			if fault := security.CaptureBackgroundFault("provider.discovery."+target.provider, func() {
+				discovered = discoverProviderModels(ctx, target)
+			}); fault != nil {
+				return
+			}
+			results <- discovered
 		}(target)
 	}
 	if attempted == 0 {
@@ -407,205 +446,10 @@ func providerConfigured(spec ModelSpec, app KeyProvider) bool {
 		return IsConfiguredProviderKey("Claude", app.GetClaudeKey())
 	case "Ollama":
 		return len(GetLocalOllamaModels()) > 0
+	case "Local OpenAI":
+		base, _ := ConfiguredLocalOpenAI()
+		return base != ""
 	default:
 		return false
 	}
-}
-
-// SelectAvailable preserves the requested model when possible. If its provider
-// is unavailable it selects the least-cost configured model with the same
-// required modalities; tool/vision requirements are never silently weakened.
-func (r *ProviderRegistry) SelectAvailable(modelID string, app KeyProvider, needsTools, needsVision bool) (ModelSpec, bool) {
-	requested, ok := r.Resolve(modelID)
-	if !ok {
-		return ModelSpec{}, false
-	}
-	if providerConfigured(requested, app) && (!needsTools || requested.SupportsTools) && (!needsVision || requested.SupportsVision) {
-		return requested, false
-	}
-	r.mu.RLock()
-	candidates := make([]ModelSpec, 0, len(r.models))
-	for _, spec := range r.models {
-		if needsTools && !spec.SupportsTools || needsVision && !spec.SupportsVision || !providerConfigured(spec, app) {
-			continue
-		}
-		candidates = append(candidates, spec)
-	}
-	r.mu.RUnlock()
-	if len(candidates) == 0 {
-		return requested, false
-	}
-	// Prioritize openai/gpt-oss-120b as the default fallback for DeepSeek models
-	if strings.HasPrefix(modelID, "deepseek/") {
-		for _, c := range candidates {
-			if c.ID == "openai/gpt-oss-120b" {
-				return c, true
-			}
-		}
-	}
-	sort.Slice(candidates, func(i, j int) bool {
-		left := candidates[i].InputCostPerMTok + candidates[i].OutputCostPerMTok
-		right := candidates[j].InputCostPerMTok + candidates[j].OutputCostPerMTok
-		if left == right {
-			return candidates[i].ID < candidates[j].ID
-		}
-		return left < right
-	})
-	return candidates[0], candidates[0].ID != modelID
-}
-
-type providerProbe struct {
-	name       string
-	url        string
-	key        string
-	configured bool
-	claude     bool
-}
-
-func ProbeProviderHealth(ctx context.Context, app KeyProvider) []ProviderHealth {
-	probes := []providerProbe{
-		{name: "Groq", url: "https://api.groq.com/openai/v1/models", key: app.GetAPIKey(), configured: IsConfiguredProviderKey("Groq", app.GetAPIKey())},
-		{name: "OpenAI", url: "https://api.openai.com/v1/models", key: app.GetOpenAIKey(), configured: IsConfiguredProviderKey("OpenAI", app.GetOpenAIKey())},
-		{name: "DeepSeek", url: "https://api.deepseek.com/models", key: app.GetDeepSeekKey(), configured: IsConfiguredProviderKey("DeepSeek", app.GetDeepSeekKey())},
-		{name: "Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai/models", key: app.GetGeminiKey(), configured: IsConfiguredProviderKey("Gemini", app.GetGeminiKey())},
-		{name: "Claude", url: "https://api.anthropic.com/v1/models", key: app.GetClaudeKey(), configured: IsConfiguredProviderKey("Claude", app.GetClaudeKey()), claude: true},
-		{name: "Ollama", url: "http://localhost:11434/api/tags", configured: true},
-	}
-	results := make([]ProviderHealth, len(probes))
-	var wg sync.WaitGroup
-	for index, probe := range probes {
-		index, probe := index, probe
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if !probe.configured {
-				results[index] = ProviderHealth{Provider: probe.name, Detail: "not configured"}
-				return
-			}
-			probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-			defer cancel()
-			req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, probe.url, nil)
-			if err != nil {
-				results[index] = ProviderHealth{Provider: probe.name, Configured: true, Detail: "probe creation failed"}
-				return
-			}
-			if probe.key != "" {
-				req.Header.Set("Authorization", "Bearer "+probe.key)
-			}
-			if probe.claude {
-				req.Header.Del("Authorization")
-				req.Header.Set("x-api-key", probe.key)
-				req.Header.Set("anthropic-version", "2023-06-01")
-			}
-			resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
-			if err != nil {
-				results[index] = ProviderHealth{Provider: probe.name, Configured: true, Detail: "unreachable"}
-				return
-			}
-			resp.Body.Close()
-			detail := fmt.Sprintf("HTTP %d", resp.StatusCode)
-			results[index] = ProviderHealth{Provider: probe.name, Configured: true, Reachable: resp.StatusCode < 500, Detail: detail}
-		}()
-	}
-	wg.Wait()
-	return results
-}
-
-func CalculateInferenceCost(modelID string, inputTokens, outputTokens, cachedTokens int) float64 {
-	registry := NewProviderRegistry()
-	if spec, ok := registry.Resolve(modelID); ok {
-		missTokens := inputTokens - cachedTokens
-		if missTokens < 0 {
-			missTokens = 0
-		}
-		return (float64(missTokens)*spec.InputCostPerMTok + float64(cachedTokens)*spec.CachedCostPerMTok + float64(outputTokens)*spec.OutputCostPerMTok) / 1000000.0
-	}
-	inputPrice := 0.0
-	outputPrice := 0.0
-	cacheHitPrice := 0.0
-
-	id := modelID
-	if strings.HasPrefix(id, "deepseek/") {
-		id = strings.TrimPrefix(id, "deepseek/")
-	} else if strings.HasPrefix(id, "openai-native/") {
-		id = strings.TrimPrefix(id, "openai-native/")
-	} else if strings.HasPrefix(id, "gemini/") {
-		id = strings.TrimPrefix(id, "gemini/")
-	} else if strings.HasPrefix(id, "claude/") {
-		id = strings.TrimPrefix(id, "claude/")
-	}
-
-	switch id {
-	case "openai/gpt-oss-20b":
-		inputPrice = 0.075
-		outputPrice = 0.30
-	case "openai/gpt-oss-120b":
-		inputPrice = 0.15
-		outputPrice = 0.60
-	case "meta-llama/llama-4-scout-17b-16e-instruct":
-		inputPrice = 0.11
-		outputPrice = 0.34
-	case "qwen/qwen3.6-27b":
-		inputPrice = 0.60
-		outputPrice = 3.00
-	case "deepseek-v4-flash":
-		inputPrice = 0.14
-		cacheHitPrice = 0.0028
-		outputPrice = 0.28
-	case "deepseek-v4-pro":
-		inputPrice = 0.435
-		cacheHitPrice = 0.003625
-		outputPrice = 0.87
-	case "gpt-5.6-sol":
-		inputPrice = 5.00
-		cacheHitPrice = 0.50
-		outputPrice = 30.00
-	case "gpt-5.6-terra":
-		inputPrice = 2.50
-		cacheHitPrice = 0.25
-		outputPrice = 15.00
-	case "gpt-5.6-luna":
-		inputPrice = 1.00
-		cacheHitPrice = 0.10
-		outputPrice = 6.00
-	case "gemini-3.5-flash":
-		inputPrice = 1.50
-		cacheHitPrice = 0.15
-		outputPrice = 9.00
-	case "gemini-3.1-flash-lite":
-		inputPrice = 0.25
-		cacheHitPrice = 0.025
-		outputPrice = 1.50
-	case "gemini-3.1-pro-preview":
-		inputPrice = 2.00
-		cacheHitPrice = 0.20
-		outputPrice = 12.00
-	case "claude-fable-5":
-		inputPrice = 10.00
-		cacheHitPrice = 1.00
-		outputPrice = 50.00
-	case "claude-opus-4-8":
-		inputPrice = 5.00
-		cacheHitPrice = 0.50
-		outputPrice = 25.00
-	case "claude-sonnet-4-6":
-		inputPrice = 3.00
-		cacheHitPrice = 0.30
-		outputPrice = 15.00
-	case "claude-haiku-4-5":
-		inputPrice = 1.00
-		cacheHitPrice = 0.10
-		outputPrice = 5.00
-	}
-
-	missTokens := inputTokens - cachedTokens
-	if missTokens < 0 {
-		missTokens = 0
-	}
-
-	cost := (float64(missTokens) * inputPrice / 1000000.0) +
-		(float64(cachedTokens) * cacheHitPrice / 1000000.0) +
-		(float64(outputTokens) * outputPrice / 1000000.0)
-
-	return cost
 }

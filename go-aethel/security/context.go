@@ -24,4 +24,3 @@ func SetActiveWorkspaceProvider(activeWorkspaceFn func() string) {
 		state.ActiveWorkspace = activeWorkspaceFn
 	}
 }
-

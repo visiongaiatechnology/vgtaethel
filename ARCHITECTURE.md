@@ -1,11 +1,17 @@
 <!-- STATUS: DIAMANT VGT SUPREME -->
 # VGT AETHEL // COMPLETE SYSTEM ARCHITECTURE & TECHNICAL CARTOGRAPHY
 
-**Software Edition:** VGT AETHEL Beta V4 (`1.0.0-beta.4`)  
+**Software Edition:** VGT AETHEL V5 (`1.0.0-beta.4.2`)  
 **Architecture Classification:** Sovereign Local-First AI Operating System & Strategic Intelligence Workspace  
-**Primary Runtime Stack:** Go-Cortex 1.26.6 + Wails v2.15.0 Desktop Runtime (Chromium / WebView2)  
+**Primary Runtime Stack:** Go 1.26.11 + Wails v2.15.0 Desktop Runtime (Chromium / WebView2)  
 **Hardware & Security Boundary:** Zero External CDN, Windows DPAPI Hardware-Backed Vault, AES-256-GCM At-Rest Encryption, Local-First CGo Sherpa-ONNX Voice Pipeline  
-**Document Purpose:** Authoritative, exhaustive technical architectural map detailing every directory, file, component, route, API endpoint, styling dependency, database interaction, security boundary, and data flow across the entire codebase.
+**Document Purpose:** Authoritative, exhaustive technical architectural map detailing every directory, file, component, route, API endpoint, styling dependency, database interaction, security boundary, and data flow across the entire codebase.  
+
+> **V5 note:** This cartography was written during the Beta V4 generation. The V5 generation
+> (same technical version `1.0.0-beta.4.2`) changed glob/worker transport, CSP, boot timing,
+> Space RU/CN adapters, plan-mode auto-resume, VGT Code context/verification, a11y and release
+> engineering. The authoritative V5 summary is the **V5 changelog in [`README.md`](README.md)**;
+> where this document and the README disagree, the README and the live code win.
 
 ---
 
@@ -171,10 +177,11 @@ VGT AETHEL SYSTEM
 │   ├── Intelligence & Global Watch Actions (`skills_intelligence.go`)
 │   ├── Geospatial Entity Querying (`skills_geoint.go`)
 │   ├── Encrypted Email Operations (`skills_mail.go`)
+│   ├── Policy-Gated Local MCP Tools (`mcp/`, Capability `mcp.exec`)
 │   └── Sphere Workspace Operations (`skills_sphere.go`)
 │
 ├── Multi-Provider AI Gateway (`provider/`)
-│   ├── Local Offline Engine: Ollama (`provider/ollama.go`)
+│   ├── Local Offline Engines: Ollama (`provider/ollama.go`, `/api/show` capability probe) & OpenAI-Compatible Local (`provider/local_openai.go`)
 │   ├── Ultra-Low Latency Engine: Groq
 │   ├── Reasoning & Coding Engines: DeepSeek (Reasoner/Coder), Anthropic Claude
 │   ├── Frontier Generalist Engines: OpenAI (GPT-4o, o1, o3), Google Gemini
@@ -202,13 +209,15 @@ VGT AETHEL SYSTEM
 ### 3.1 Presentation & Desktop Runtime (`go-aethel/frontend/`)
 * **Shell & Core Bootstrap:**
   * `go-aethel/frontend/index.html` - Master single-page desktop viewport hosting 19 dashboard views, 5 modal overlays, system HUD, and embedded stylesheets.
-  * `go-aethel/frontend/app.js` - Primary client bootstrap, module wiring, view router registration, keyboard handlers, and periodic status refresh timers.
+  * `go-aethel/frontend/app.js` - Primary client bootstrap and view router initialization (delegates UI event wiring to `modules/app_events.js` and frameless window controls to `modules/window_controls.js`).
   * `go-aethel/frontend/marked.min.js` - Self-hosted Markdown parser for rendering chat responses, dossiers, and briefings without external CDNs.
 * **Core Modules:**
   * `go-aethel/frontend/modules/state.js` - Global client-side reactive state container holding views, nav buttons, active provider models, leases, and system flags.
   * `go-aethel/frontend/modules/ui.js` - Master mode switcher (`switchMode`), setup wizard handlers, model selector hydrators, and cost accounting display.
+  * `go-aethel/frontend/modules/onboarding.js` & `menu_visibility.js` - 5-language V5 onboarding wizard (`VGT GENESIS`), use-case presets, and persisted sidebar view toggles.
+  * `go-aethel/frontend/modules/settings_local.js` & `settings_mcp.js` - Settings cards for Ollama/local OpenAI-compatible inference endpoints and stdio MCP server configuration.
   * `go-aethel/frontend/modules/api.js` - Centralized HTTP client wrapper executing authenticated REST calls against `state.API_BASE`.
-  * `go-aethel/frontend/modules/i18n.js` - Multi-language translation engine (DE, EN, ES, FR, RU) with client-side dictionary replacement.
+  * `go-aethel/frontend/modules/i18n.js` & `i18n_onboarding.js` - Multi-language translation engine (DE, EN, ES, FR, RU) with client-side dictionary replacement.
   * `go-aethel/frontend/modules/ui_modernization.js` - Micro-interactions, dynamic tooltip positioning, and responsive viewport adjustments.
   * `go-aethel/frontend/modules/approval_dialog.js` - Security gate modal logic intercepting critical tool calls and requesting human approval.
   * `go-aethel/frontend/modules/run_approval_monitor.js` - Background polling loop detecting pending tool executions across active agent runs.
@@ -218,7 +227,7 @@ VGT AETHEL SYSTEM
   * `go-aethel/frontend/modules/emergency_overlay.js` - Sentinel alert system displaying fullscreen warning dialogs during high-severity physical threats.
 * **Specialized View Modules:**
   * `go-aethel/frontend/modules/chat.js` - Interactive chat streaming, SSE parser, session persistence, message formatting, and attachment handlers.
-  * `go-aethel/frontend/modules/chat_addmessage.js` - DOM message builder isolating syntax-highlighted code blocks, tool executions, and badges.
+  * `go-aethel/frontend/modules/chat_message.js` - Safe DOM message builder rendering syntax-highlighted code blocks, tool executions, and reasoning disclosures.
   * `go-aethel/frontend/modules/vgt_code.js` - Autonomous software engineering workspace, project file tree, Monaco/code viewer, and terminal runner.
   * `go-aethel/frontend/modules/shadow_osint.js` - Strategic-command OSINT console, system doctrine editor, 40-60 batch analyzer, and daily dossier generator.
   * `go-aethel/frontend/modules/shadow_globe.js` - Dedicated WebGL 3D globe displaying regional threat heatmaps and animated conflict vectors.

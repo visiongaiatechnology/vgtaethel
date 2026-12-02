@@ -22,6 +22,8 @@ type AircraftCollector struct {
 	cacheTTL     time.Duration
 	openSkyUser  string
 	openSkyPass  string
+	focusLat     float64
+	focusLon     float64
 }
 
 // NewAircraftCollector creates an AircraftCollector
@@ -31,8 +33,21 @@ func NewAircraftCollector(bus *GeoEntityBus) *AircraftCollector {
 			Timeout: 15 * time.Second,
 		},
 		bus:      bus,
-		cacheTTL: 30 * time.Second,
+		cacheTTL: 25 * time.Second,
+		focusLat: 51.1657,
+		focusLon: 10.4515,
 	}
+}
+
+// SetFocusPoint updates the active camera center for regional adsb.lol fallback queries.
+func (c *AircraftCollector) SetFocusPoint(lat, lon float64) {
+	if lat < -90 || lat > 90 || lon < -180 || lon > 180 {
+		return
+	}
+	c.cacheMu.Lock()
+	c.focusLat = lat
+	c.focusLon = lon
+	c.cacheMu.Unlock()
 }
 
 // SetCredentials sets optional OpenSky Network credentials
@@ -46,46 +61,54 @@ func (c *AircraftCollector) SetCredentials(user, pass string) {
 // Refresh performs a live collection cycle
 func (c *AircraftCollector) Refresh(ctx context.Context) ([]GeoEntity, error) {
 	c.cacheMu.RLock()
-	if time.Now().Before(c.cooldownEnd) && len(c.cachedStates) > 0 {
-		cached := make([]GeoEntity, len(c.cachedStates))
-		copy(cached, c.cachedStates)
-		c.cacheMu.RUnlock()
-		return cached, nil
-	}
 	if time.Since(c.lastFetch) < c.cacheTTL && len(c.cachedStates) > 0 {
 		cached := make([]GeoEntity, len(c.cachedStates))
 		copy(cached, c.cachedStates)
 		c.cacheMu.RUnlock()
 		return cached, nil
 	}
+	inOpenSkyCooldown := time.Now().Before(c.cooldownEnd)
+	focusLat, focusLon := c.focusLat, c.focusLon
 	c.cacheMu.RUnlock()
 
-	// 1. Try adsb.lol Military feed first for high-value contacts
-	milEntities, errMil := c.fetchAdsbLolMilitary(ctx)
+	// 1. Live military ADS-B feed from adsb.lol.
+	milEntities, errMil := c.fetchAdsbLolEndpoint(ctx, "https://api.adsb.lol/v2/mil", true)
 
-	// 2. Try OpenSky for general airspace
-	generalEntities, errOpenSky := c.fetchOpenSky(ctx)
+	// 2. General airspace via OpenSky (unless cooling down after 429).
+	var generalEntities []GeoEntity
+	var errOpenSky error
+	if !inOpenSkyCooldown {
+		generalEntities, errOpenSky = c.fetchOpenSky(ctx)
+	} else {
+		errOpenSky = fmt.Errorf("opensky cooldown active")
+	}
 
-	var entities []GeoEntity
-	if errOpenSky == nil && len(generalEntities) > 0 {
-		// Merge military entities into general entities (giving military classification priority)
-		milMap := make(map[string]GeoEntity)
-		for _, m := range milEntities {
-			milMap[m.ID] = m
+	// 3. Regional civil ADS-B fallback via adsb.lol point API whenever OpenSky fails/throttles.
+	if errOpenSky != nil || len(generalEntities) == 0 {
+		pointURL := fmt.Sprintf("https://api.adsb.lol/v2/point/%.4f/%.4f/250", focusLat, focusLon)
+		regional, errPoint := c.fetchAdsbLolEndpoint(ctx, pointURL, false)
+		if errPoint == nil && len(regional) > 0 {
+			generalEntities = append(generalEntities, regional...)
 		}
-		for _, g := range generalEntities {
-			if m, isMil := milMap[g.ID]; isMil {
-				entities = append(entities, m)
-				delete(milMap, g.ID)
-			} else {
-				entities = append(entities, g)
+		if HaversineDistance(focusLat, focusLon, 51.1657, 10.4515) > 400 {
+			euRegional, errEU := c.fetchAdsbLolEndpoint(ctx, "https://api.adsb.lol/v2/point/51.1657/10.4515/250", false)
+			if errEU == nil && len(euRegional) > 0 {
+				generalEntities = append(generalEntities, euRegional...)
 			}
 		}
-		for _, m := range milMap {
-			entities = append(entities, m)
-		}
-	} else if len(milEntities) > 0 {
-		entities = milEntities
+	}
+
+	// Merge giving military classification priority without duplicates.
+	merged := make(map[string]GeoEntity, len(generalEntities)+len(milEntities))
+	for _, g := range generalEntities {
+		merged[g.ID] = g
+	}
+	for _, m := range milEntities {
+		merged[m.ID] = m
+	}
+	entities := make([]GeoEntity, 0, len(merged))
+	for _, e := range merged {
+		entities = append(entities, e)
 	}
 
 	if len(entities) > 0 {
@@ -243,9 +266,9 @@ func (c *AircraftCollector) fetchOpenSky(ctx context.Context) ([]GeoEntity, erro
 	return entities, nil
 }
 
-// FetchAdsbLolMilitary queries adsb.lol military aircraft endpoint
-func (c *AircraftCollector) fetchAdsbLolMilitary(ctx context.Context) ([]GeoEntity, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.adsb.lol/v2/mil", nil)
+// fetchAdsbLolEndpoint queries an adsb.lol v2 feed (military or regional point) cleanly.
+func (c *AircraftCollector) fetchAdsbLolEndpoint(ctx context.Context, endpoint string, forceMilitary bool) ([]GeoEntity, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +321,7 @@ func (c *AircraftCollector) fetchAdsbLolMilitary(ctx context.Context) ([]GeoEnti
 
 		var alt float64
 		if f, ok := ac.AltBaro.(float64); ok {
-			alt = f * 0.3048 // feet to meters
+			alt = f * 0.3048
 		} else if s, ok := ac.AltBaro.(string); ok {
 			if f, err := strconv.ParseFloat(s, 64); err == nil {
 				alt = f * 0.3048
@@ -306,20 +329,31 @@ func (c *AircraftCollector) fetchAdsbLolMilitary(ctx context.Context) ([]GeoEnti
 		}
 
 		callsign := strings.TrimSpace(ac.Flight)
+		isMilByCallsign, milClass := classifyMilitaryAircraft(ac.Hex, callsign, ac.Squawk)
+		isMil := forceMilitary || isMilByCallsign
+		entityType := TypeAircraft
+		classification := milClass
+		if isMil {
+			entityType = TypeMilAircraft
+			classification = classifyMilitaryByType(ac.Type, ac.Desc, callsign)
+		}
+
 		label := callsign
 		if label == "" {
+			prefix := "AIR-"
+			if isMil {
+				prefix = "MIL-"
+			}
 			if ac.Type != "" {
 				label = ac.Type + " (" + strings.ToUpper(ac.Hex) + ")"
 			} else {
-				label = "MIL-" + strings.ToUpper(ac.Hex)
+				label = prefix + strings.ToUpper(ac.Hex)
 			}
 		}
 
-		classification := classifyMilitaryByType(ac.Type, ac.Desc, callsign)
-
 		entities = append(entities, GeoEntity{
 			ID:     "air:" + strings.ToLower(ac.Hex),
-			Type:   TypeMilAircraft,
+			Type:   entityType,
 			Source: "adsb.lol",
 			Label:  label,
 			Position: GeoPosition{
@@ -327,22 +361,22 @@ func (c *AircraftCollector) fetchAdsbLolMilitary(ctx context.Context) ([]GeoEnti
 				Longitude: ac.Lon,
 				Altitude:  alt,
 				Heading:   ac.Track,
-				Velocity:  ac.GS * 0.514444, // knots to m/s
-				ClimbRate: ac.BaroRate * 0.00508, // fpm to m/s
+				Velocity:  ac.GS * 0.514444,
+				ClimbRate: ac.BaroRate * 0.00508,
 				Course:    ac.Track,
 			},
 			Timestamp:      now,
 			Freshness:      1.0,
-			Confidence:     98,
+			Confidence:     96,
 			Classification: classification,
 			Metadata: map[string]any{
-				"icao24":    strings.ToLower(ac.Hex),
-				"callsign":  callsign,
-				"type":      ac.Type,
-				"desc":      ac.Desc,
-				"operator":  ac.OwnOp,
-				"squawk":    ac.Squawk,
-				"military":  true,
+				"icao24":   strings.ToLower(ac.Hex),
+				"callsign": callsign,
+				"type":     ac.Type,
+				"desc":     ac.Desc,
+				"operator": ac.OwnOp,
+				"squawk":   ac.Squawk,
+				"military": isMil,
 			},
 		})
 	}

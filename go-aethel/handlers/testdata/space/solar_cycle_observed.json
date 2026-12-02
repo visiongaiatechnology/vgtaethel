@@ -1,0 +1,29 @@
+[
+    {
+        "time-tag":  "2026-08",
+        "ssn":  76.0,
+        "smoothed_ssn":  -1.0,
+        "observed_swpc_ssn":  81.32,
+        "smoothed_swpc_ssn":  -1.0,
+        "f10.7":  116.22,
+        "smoothed_f10.7":  -1.0
+    },
+    {
+        "time-tag":  "2026-09",
+        "ssn":  60.3,
+        "smoothed_ssn":  -1.0,
+        "observed_swpc_ssn":  68.73,
+        "smoothed_swpc_ssn":  -1.0,
+        "f10.7":  105.41,
+        "smoothed_f10.7":  -1.0
+    },
+    {
+        "time-tag":  "2026-10",
+        "ssn":  45.7,
+        "smoothed_ssn":  -1.0,
+        "observed_swpc_ssn":  61.71,
+        "smoothed_swpc_ssn":  -1.0,
+        "f10.7":  108.47,
+        "smoothed_f10.7":  -1.0
+    }
+]

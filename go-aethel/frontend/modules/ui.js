@@ -7,21 +7,35 @@ import { fetchMemoriesList, updateMemoryCount } from './memory.js';
 import { fetchTasksQueue, fetchKernelTasks } from './tasks.js';
 import { loadChatHistory } from './chat.js';
 import { currentLanguage } from './i18n.js';
+import { refreshViewActivity } from './perf_lifecycle.js';
+import { updateSystemProtocolWithOS, handleSetupSubmit, showSetupError, handleLocalOnlySetup } from './ui_bootstrap.js';
+import { refreshAPICosts, refreshPersonasDropdowns } from './ui_personas.js';
+export { updateSystemProtocolWithOS, handleSetupSubmit, showSetupError, handleLocalOnlySetup, refreshAPICosts, refreshPersonasDropdowns };
 
-export function switchMode(mode) {
+export function switchMode(mode, options = {}) {
     const openAgentTeam = mode === "agent";
     if (openAgentTeam) mode = "code";
     if (!state.views[mode]) return;
+    if (!options.automatic) {
+        state.operatorSelectedMode = mode;
+    }
     
     Object.keys(state.views).forEach(key => {
         if (state.views[key]) state.views[key].classList.add("hidden");
-        if (state.navButtons[key]) state.navButtons[key].classList.remove("active");
+        if (state.navButtons[key]) {
+            state.navButtons[key].classList.remove("active");
+            state.navButtons[key].removeAttribute("aria-current");
+        }
     });
     
     state.views[mode].classList.remove("hidden");
 	document.body.classList.toggle('shadow-osint-active', mode === 'shadow');
 	document.body.classList.toggle('vgt-code-focus-mode', mode === 'code');
-    if (state.navButtons[mode]) state.navButtons[mode].classList.add("active");
+    if (state.navButtons[mode]) {
+        state.navButtons[mode].classList.add("active");
+        state.navButtons[mode].setAttribute("aria-current", "page");
+    }
+    refreshViewActivity();
     
     const label = document.getElementById("current-mode-label");
     if (label) {
@@ -117,6 +131,7 @@ export async function checkSystemStatus(retryCount = 0) {
         } else {
             elWizard.classList.add("hidden");
             elAppContainer.classList.remove("hidden");
+            refreshViewActivity();
             state.hasOpenAI = (data.openai_ready === "true");
             if (elSphereStatus) {
                 elSphereStatus.textContent = state.hasOpenAI ? "AETHEL CORE // ONYX ACTIVE" : "AETHEL CORE // BROWSER VOICE ACTIVE";
@@ -126,13 +141,12 @@ export async function checkSystemStatus(retryCount = 0) {
             state.os = data.os || "windows";
             updateSystemProtocolWithOS();
 
-            // Parallel registry/history loads — one slow endpoint must not leave the UI empty.
-            await Promise.all([
-                loadModels().catch(err => console.error("Model registry load failed", err)),
-                loadVoices().catch(err => console.error("Voice registry load failed", err)),
-                Promise.resolve(updateMemoryCount()).catch(() => {}),
-            ]);
-            await loadChatHistory().catch(err => console.error("Chat history bootstrap failed", err));
+            // Non-blocking registry/history hydration so slow or offline providers
+            // never stall boot readiness or view switching.
+            void loadModels().catch(err => console.error("Model registry load failed", err));
+            void loadVoices().catch(err => console.error("Voice registry load failed", err));
+            void Promise.resolve(updateMemoryCount()).catch(() => {});
+            void loadChatHistory().catch(err => console.error("Chat history bootstrap failed", err));
         }
     } catch (e) {
         console.error("System health check failed", e);
@@ -147,34 +161,6 @@ export async function checkSystemStatus(retryCount = 0) {
         // readiness handshake. A transient 503 must never become persistent UI state.
         await loadModels().catch(() => {});
     }
-}
-
-export function updateSystemProtocolWithOS() {
-    const detectedOS = state.os || "windows";
-    const osUpper = detectedOS.toUpperCase();
-    
-    let osContext = `\n\nOPERATING SYSTEM CONTEXT:\n`;
-    osContext += `- Der Host-Computer läuft unter dem Betriebssystem: ${osUpper}\n`;
-    
-    if (detectedOS === "windows") {
-        osContext += `- Nutze Windows-spezifische Befehle (z.B. PowerShell-Cmdlets, cmd.exe, dir, Set-Location).\n`;
-        osContext += `- Wenn du PowerShell-Befehle oder Skripte über sys_exec_cmd ausführen willst, verwende 'powershell' als Befehl und das Skript/die Befehlskette als Argument (z.B. args: ["-NoProfile", "-NonInteractive", "-Command", "..."]).\n`;
-        osContext += `- Pfade nutzen Backslashes (\\).\n`;
-    } else if (detectedOS === "darwin") {
-        osContext += `- Der Host-Computer ist ein macOS (Darwin) System.\n`;
-        osContext += `- Nutze Unix/macOS-spezifische Befehle (bash/sh, ls, cd, open).\n`;
-        osContext += `- Pfade nutzen Vorwärts-Slashes (/).\n`;
-    } else {
-        osContext += `- Der Host-Computer ist ein Linux-System.\n`;
-        osContext += `- Nutze Linux-Befehle (bash/sh, ls, cd, xdotool).\n`;
-        osContext += `- Pfade nutzen Vorwärts-Slashes (/).\n`;
-    }
-    
-    if (!state.originalProtocol) {
-        state.originalProtocol = state.VGT_SYSTEM_PROTOCOL;
-    }
-    state.VGT_SYSTEM_PROTOCOL = state.originalProtocol + osContext;
-    console.log(`[OS DETECTED] System Protocol updated for OS: ${osUpper}`);
 }
 
 function applyModelsToDropdowns(models) {
@@ -205,7 +191,7 @@ function applyModelsToDropdowns(models) {
     state.currentModel = modelIds.includes(rememberedModel) ? rememberedModel : clean[0].id;
     elModelDropdown.replaceChildren();
 
-    const providerOrder = ["DeepSeek", "Groq", "OpenAI", "Gemini", "Claude", "Ollama", "Andere"];
+    const providerOrder = ["DeepSeek", "Groq", "OpenAI", "Gemini", "Claude", "Local OpenAI", "Ollama", "Andere"];
     const providerRank = provider => {
         const index = providerOrder.indexOf(String(provider || "Andere"));
         return index < 0 ? providerOrder.length : index;
@@ -340,10 +326,10 @@ export async function loadModels(retryCount = 0) {
         const data = await api.getModels();
         const models = Array.isArray(data?.models) ? data.models.filter(model => model && typeof model.id === "string" && model.id.trim()) : [];
         if (models.length === 0) {
-            if (retryCount < MODEL_REGISTRY_RETRY_DELAYS_MS.length) {
+            if (retryCount < 2) {
                 applyModelRegistryPendingState();
-                const delay = MODEL_REGISTRY_RETRY_DELAYS_MS[retryCount];
-                console.info(`Provider-Registry noch leer; Synchronisierung ${retryCount + 1}/${MODEL_REGISTRY_RETRY_DELAYS_MS.length} in ${delay}ms.`);
+                const delay = MODEL_REGISTRY_RETRY_DELAYS_MS[retryCount] || 500;
+                console.info(`Provider-Registry noch leer; Synchronisierung ${retryCount + 1}/2 in ${delay}ms.`);
                 await waitForBootstrap(delay);
                 return loadModels(retryCount + 1);
             }
@@ -367,7 +353,8 @@ export async function loadModels(retryCount = 0) {
 export async function loadVoices(retryCount = 0) {
     const elVoiceDropdown = document.getElementById("voice-dropdown");
     try {
-        const data = await api.getVoices();
+        const raw = await api.getVoices();
+        const data = Array.isArray(raw) ? raw : [];
         
         if (state.synth) {
             const browserVoices = state.synth.getVoices().filter(v => v.lang.startsWith("de"));
@@ -434,72 +421,20 @@ export async function loadVoices(retryCount = 0) {
     }
 }
 
-export async function handleSetupSubmit() {
-    const elApiKey = document.getElementById("api-key");
-    const elDeepSeekKey = document.getElementById("deepseek-api-key");
-    const elOpenAiApiKey = document.getElementById("openai-api-key");
-    const elGeminiApiKey = document.getElementById("gemini-api-key");
-    const elClaudeApiKey = document.getElementById("claude-api-key");
-    const elBtnInitiate = document.getElementById("btn-initiate");
-
-    const key = elApiKey ? elApiKey.value.trim() : "";
-    const deepseekKey = elDeepSeekKey ? elDeepSeekKey.value.trim() : "";
-    const openaiKey = elOpenAiApiKey ? elOpenAiApiKey.value.trim() : "";
-    const geminiKey = elGeminiApiKey ? elGeminiApiKey.value.trim() : "";
-    const claudeKey = elClaudeApiKey ? elClaudeApiKey.value.trim() : "";
-
-    // At least one AI key required
-    const hasGroq = key.startsWith('gsk_');
-    const hasDeepSeek = deepseekKey.startsWith('sk-');
-    const hasOpenAI = openaiKey.startsWith('sk-');
-    const hasGemini = geminiKey.startsWith('AIza');
-    const hasClaude = claudeKey.startsWith('sk-ant-');
-    if (!hasGroq && !hasDeepSeek && !hasOpenAI && !hasGemini && !hasClaude) {
-        showSetupError("Mindestens einen gültigen Key eingeben (Groq, DeepSeek, OpenAI, Gemini oder Claude).");
-        return;
-    }
-
-    elBtnInitiate.disabled = true;
-    elBtnInitiate.querySelector("span").textContent = "BOOTING CORE...";
-
-    try {
-        const data = await api.submitSetup(key, openaiKey, deepseekKey, geminiKey, claudeKey);
-
-        if (data.status === "success") {
-            document.getElementById("setup-error").classList.add("hidden");
-            setTimeout(async () => {
-                await checkSystemStatus();
-                elBtnInitiate.disabled = false;
-                elBtnInitiate.querySelector("span").textContent = "SYSTEM INITIALISIEREN";
-            }, 1200);
-        } else {
-            showSetupError(data.message);
-            elBtnInitiate.disabled = false;
-            elBtnInitiate.querySelector("span").textContent = "SYSTEM INITIALISIEREN";
-        }
-    } catch (e) {
-        showSetupError("Keine Verbindung zum Core-Server.");
-        elBtnInitiate.disabled = false;
-        elBtnInitiate.querySelector("span").textContent = "SYSTEM INITIALISIEREN";
-    }
-}
-
-export function showSetupError(msg) {
-    const elSetupError = document.getElementById("setup-error");
-    const elSetupErrorText = document.getElementById("setup-error-text");
-    elSetupErrorText.textContent = msg;
-    elSetupError.classList.remove("hidden");
-}
-
 export function isVisionModel(modelId) {
     if (!modelId) return false;
+    const registered = Array.isArray(state.modelRegistry) ? state.modelRegistry.find(m => m.id === modelId) : null;
+    if (registered && typeof registered.supports_vision === "boolean") {
+        return registered.supports_vision;
+    }
     const id = modelId.toLowerCase();
     return id.includes("scout") || 
            id.includes("llama-4") || 
-           id.includes("qwen3.6") || 
+           id.includes("qwen3") || 
            id.includes("deepseek") || 
            id.includes("vision") ||
            id.includes("gpt-5") ||
+           id.includes("gpt-6") ||
            id.includes("gemini-3") ||
            id.includes("claude-sonnet") ||
            id.includes("claude-opus") ||
@@ -524,101 +459,13 @@ export function updateLiveOperatorVisibility() {
     }
 }
 
-export async function handleLocalOnlySetup() {
-    const elBtnUseLocal = document.getElementById("btn-use-local");
-    const label = elBtnUseLocal ? elBtnUseLocal.querySelector("span") : null;
-    const oldText = label ? label.textContent : "";
-
-    if (elBtnUseLocal && label) {
-        elBtnUseLocal.disabled = true;
-        label.textContent = "BOOTING LOKAL...";
-    }
-    
-    try {
-        const data = await api.submitSetup("local", "", ""); // Submit setup with key: "local"
-        if (data.status === "success") {
-            const errBox = document.getElementById("setup-error");
-            if (errBox) errBox.classList.add("hidden");
-            setTimeout(async () => {
-                await checkSystemStatus();
-                if (elBtnUseLocal && label) {
-                    elBtnUseLocal.disabled = false;
-                    label.textContent = oldText;
-                }
-            }, 1200);
-        } else {
-            showSetupError(data.message);
-            if (elBtnUseLocal && label) {
-                elBtnUseLocal.disabled = false;
-                label.textContent = oldText;
-            }
-        }
-    } catch(e) {
-        console.error("Local setup request failed", e);
-        showSetupError("Keine Verbindung zum Core-Server.");
-        if (elBtnUseLocal && label) {
-            elBtnUseLocal.disabled = false;
-            label.textContent = oldText;
-        }
-    }
-}
-
-export async function refreshAPICosts() {
-    const elCostsToday = document.getElementById("hud-costs-today");
-    const elCostsMonth = document.getElementById("hud-costs-month");
-    if (!elCostsToday || !elCostsMonth) return;
-    try {
-        const data = await api.getAPICosts();
-        if (data) {
-            elCostsToday.textContent = `$${(data.today || 0).toFixed(4)}`;
-            elCostsMonth.textContent = `$${(data.month || 0).toFixed(4)}`;
-        }
-    } catch (e) {
-        console.error("Failed to refresh API costs", e);
-    }
-}
-
-export function refreshPersonasDropdowns() {
-    const sidebarDropdown = document.getElementById("persona-dropdown");
-    if (!sidebarDropdown) return;
-
-    const personas = window.customPersonasList || [];
-
-    replacePersonaOptions(sidebarDropdown, 'Aethel Standard-Verhalten', personas);
-
-    const activePersonaId = localStorage.getItem("aethel_active_persona") || "default";
-    sidebarDropdown.value = activePersonaId;
-
-    document.querySelectorAll(".agent-role-persona-select").forEach(select => {
-        const role = select.id.replace("agent-persona-", "");
-        replacePersonaOptions(select, `Standard-${role.toUpperCase()}`, personas);
-
-        const savedVal = localStorage.getItem(`aethel_agent_persona_${select.id}`) || "default";
-        select.value = savedVal;
-    });
-}
-
-function replacePersonaOptions(select, defaultLabel, personas) {
-    const fragment = document.createDocumentFragment();
-    const fallback = document.createElement('option');
-    fallback.value = 'default';
-    fallback.textContent = defaultLabel;
-    fragment.appendChild(fallback);
-    for (const persona of personas) {
-        const option = document.createElement('option');
-        option.value = String(persona.id || '').slice(0, 128);
-        option.textContent = String(persona.name || 'Persona').slice(0, 120).toUpperCase();
-        fragment.appendChild(option);
-    }
-    select.replaceChildren(fragment);
-}
 
 export function getCombinedSystemPrompt() {
     const activePersonaId = localStorage.getItem('aethel_active_persona') || 'default';
     const persona = activePersonaId === 'default'
         ? null
         : (window.customPersonasList || []).find(candidate => candidate.id === activePersonaId);
-    const languageNames = { de: 'Deutsch', en: 'English', ru: 'Russian', es: 'Español' };
+    const languageNames = { de: 'Deutsch', en: 'English', ru: 'Russian', es: 'Español', fr: 'Français' };
     const responseLanguage = languageNames[currentLanguage()] || languageNames.de;
     let prompt = `SYSTEM IDENTITY: VGT AETHEL\nMODE: SOVEREIGN, EVIDENCE-DRIVEN\nOPERATOR LANGUAGE CONTRACT: Antworte auf ${responseLanguage}. Wechsle die Sprache nur auf ausdrücklichen Wunsch. Erhalte Code, Eigennamen, Quellen und technische Bezeichner unverändert.`;
     if (persona) {

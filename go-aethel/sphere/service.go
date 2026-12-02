@@ -17,8 +17,9 @@ import (
 
 // Service is the central orchestrator for Aethel Sphere 2.0.
 type Service struct {
-	mu          sync.RWMutex
-	store       *ObjectStore
+	mu           sync.RWMutex
+	store        *ObjectStore
+	kernel       *Kernel
 	workspaceDir string
 }
 
@@ -35,11 +36,17 @@ func NewService(workspaceDir string) (*Service, error) {
 
 	svc := &Service{
 		store:        store,
+		kernel:       NewKernel(store),
 		workspaceDir: workspaceDir,
 	}
 
 	security.LogKernelActivity("SPHERE_SERVICE_INIT", "VGT Sphere 2.0 Kernel Active", "SUCCESS")
 	return svc, nil
+}
+
+// Kernel exposes the Sphere kernel: app manifests, health, event bus and command router.
+func (s *Service) Kernel() *Kernel {
+	return s.kernel
 }
 
 // GetStore exposes the underlying ObjectStore.
@@ -147,7 +154,10 @@ func (s *Service) DispatchSendTo(payload *SendToPayload) (*SphereObject, error) 
 			LastModified: now,
 			Versions:     make([]DocumentVersion, 0),
 		}
-		data, _ := json.Marshal(doc)
+		data, err := json.Marshal(doc)
+		if err != nil {
+			return nil, fmt.Errorf("marshal doc: %w", err)
+		}
 		obj := &SphereObject{
 			ID:        doc.ID,
 			Type:      TypeDocument,
@@ -174,7 +184,8 @@ func (s *Service) DispatchSendTo(payload *SendToPayload) (*SphereObject, error) 
 			ExtractedText: payload.Content,
 			Provenance:    payload.SourceApp,
 			CapturedAt:    now,
-			Confidence:    "HIGH",
+			// Transferred text is not assessed either; see TypeResearchItem.Confidence.
+			Confidence: ConfidenceUnassessed,
 		}
 		if url, ok := payload.Metadata["url"].(string); ok {
 			item.SourceURL = url
@@ -182,7 +193,10 @@ func (s *Service) DispatchSendTo(payload *SendToPayload) (*SphereObject, error) 
 		if srcTitle, ok := payload.Metadata["source_title"].(string); ok {
 			item.SourceTitle = srcTitle
 		}
-		data, _ := json.Marshal(item)
+		data, err := json.Marshal(item)
+		if err != nil {
+			return nil, fmt.Errorf("marshal item: %w", err)
+		}
 		obj := &SphereObject{
 			ID:        item.ID,
 			Type:      TypeResearchItem,
@@ -209,10 +223,18 @@ func (s *Service) DispatchSendTo(payload *SendToPayload) (*SphereObject, error) 
 				if err := json.Unmarshal(tripObj.Data, &trip); err == nil {
 					trip.Notes = fmt.Sprintf("%s\n\n[Aus %s]: %s\n%s", trip.Notes, payload.SourceApp, payload.Title, payload.Content)
 					trip.UpdatedAt = now
-					tData, _ := json.Marshal(trip)
+					tData, err := json.Marshal(trip)
+					if err != nil {
+						return nil, fmt.Errorf("marshal trip: %w", err)
+					}
 					tripObj.Data = tData
 					tripObj.UpdatedAt = now
-					_ = s.store.Put(tripObj)
+					// A transfer reported as delivered but never written is worse than one
+					// that fails: the sender believes the note now sits with the trip, and
+					// nothing in the store contradicts that.
+					if err := s.store.Put(tripObj); err != nil {
+						return nil, fmt.Errorf("attach transfer to trip %s: %w", tripObj.ID, err)
+					}
 					return tripObj, nil
 				}
 			}
@@ -229,7 +251,10 @@ func (s *Service) DispatchSendTo(payload *SendToPayload) (*SphereObject, error) 
 			CreatedAt:    now,
 			UpdatedAt:    now,
 		}
-		tData, _ := json.Marshal(trip)
+		tData, err := json.Marshal(trip)
+		if err != nil {
+			return nil, fmt.Errorf("marshal trip: %w", err)
+		}
 		obj := &SphereObject{
 			ID:        trip.ID,
 			Type:      TypeTrip,
@@ -266,7 +291,10 @@ func (s *Service) DispatchSendTo(payload *SendToPayload) (*SphereObject, error) 
 			CreatedAt: now,
 			UpdatedAt: now,
 		}
-		pData, _ := json.Marshal(plan)
+		pData, err := json.Marshal(plan)
+		if err != nil {
+			return nil, fmt.Errorf("marshal plan: %w", err)
+		}
 		obj := &SphereObject{
 			ID:        plan.ID,
 			Type:      TypePlan,

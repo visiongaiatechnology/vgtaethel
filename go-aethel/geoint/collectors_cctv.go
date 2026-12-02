@@ -6,10 +6,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"go-aethel/security"
 )
 
 const maximumCameraFrameBytes = 5 * 1024 * 1024
@@ -65,7 +68,16 @@ func NewCCTVCollector(bus *GeoEntityBus) *CCTVCollector {
 	}
 }
 
-// Refresh loads standard public camera meshes (Austin, Caltrans, London) and populates the entity bus
+// Refresh probes the public camera catalogue and reports only the cameras that answered.
+//
+// It used to publish all twenty entries with SourceStatus "OK", ActiveCount 20, Confidence
+// 100 and a Freshness of 1.0 without opening a single connection. The catalogue holds real
+// public feeds — TfL JamCams, Austin Open Data, Caltrans districts — but a camera that was
+// never requested is not a verified camera, and a map claiming twenty live viewpoints when
+// none were contacted is a false statement about coverage.
+//
+// The probe machinery already existed in this file (isImageContentType, validateCameraFrameURL,
+// the redirect guard). It was simply never called.
 func (c *CCTVCollector) Refresh(ctx context.Context) ([]GeoEntity, error) {
 	c.cacheMu.RLock()
 	if len(c.cachedCameras) > 0 && time.Since(c.lastFetch) < c.cacheTTL {
@@ -76,23 +88,86 @@ func (c *CCTVCollector) Refresh(ctx context.Context) ([]GeoEntity, error) {
 	}
 	c.cacheMu.RUnlock()
 
-	entities := c.buildStandardCameraMesh()
+	catalogue := c.buildStandardCameraMesh()
+	entities := make([]GeoEntity, 0, len(catalogue))
+	unreachable := make([]string, 0)
+
+	for _, candidate := range catalogue {
+		frameURL, _ := candidate.Metadata["frame_url"].(string)
+		verified, reason := c.probeCameraFrame(ctx, frameURL)
+		if !verified {
+			unreachable = append(unreachable, fmt.Sprintf("%s (%s)", candidate.Label, reason))
+			continue
+		}
+		// The probe is what makes these two figures true, so they are set here and not in
+		// the builder, where they were asserted before anything had been checked.
+		candidate.Timestamp = time.Now().UTC()
+		candidate.Freshness = 1.0
+		candidate.Confidence = 100
+		entities = append(entities, candidate)
+	}
 
 	c.cacheMu.Lock()
 	c.cachedCameras = entities
 	c.lastFetch = time.Now().UTC()
 	c.cacheMu.Unlock()
 
-	c.bus.UpsertBatch(entities)
-	c.bus.UpdateCollectorStatus("cctv", CollectorStatus{
+	if len(entities) > 0 {
+		c.bus.UpsertBatch(entities)
+	}
+
+	status := CollectorStatus{
 		Name:         "Public CCTV Mesh (Austin/Caltrans/TfL)",
 		Enabled:      true,
 		ActiveCount:  len(entities),
 		LastRefresh:  time.Now().UTC(),
 		SourceStatus: "OK",
-	})
+	}
+	if len(unreachable) > 0 {
+		status.SourceStatus = "DEGRADED"
+		status.LastError = fmt.Sprintf("%d von %d Kameras nicht erreichbar: %s",
+			len(unreachable), len(catalogue), strings.Join(unreachable, "; "))
+	}
+	c.bus.UpdateCollectorStatus("cctv", status)
 
 	return entities, nil
+}
+
+// probeCameraFrame requests the frame and reports whether an image actually came back.
+//
+// A 200 alone is not enough: these endpoints return HTML error pages with a 200 status, and
+// an unreachable camera must not be counted as a live one.
+func (c *CCTVCollector) probeCameraFrame(ctx context.Context, frameURL string) (bool, string) {
+	if frameURL == "" {
+		return false, "keine Frame-URL hinterlegt"
+	}
+	parsedURL, err := url.Parse(strings.TrimSpace(frameURL))
+	if err != nil {
+		return false, "Frame-URL ungueltig"
+	}
+	if err := validateCameraFrameURL(parsedURL); err != nil {
+		return false, err.Error()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
+	if err != nil {
+		return false, "Anfrage ungueltig"
+	}
+	req.Header.Set("User-Agent", "Aethel-GEOINT/1.0")
+	req.Header.Set("Range", "bytes=0-2047")
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return false, "nicht erreichbar"
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+		return false, fmt.Sprintf("HTTP %d", resp.StatusCode)
+	}
+	if !isAllowedCameraImageType(resp.Header.Get("Content-Type")) {
+		return false, "keine Bildantwort"
+	}
+	return true, ""
 }
 
 // FetchFrameSafely proxies a camera snapshot with SSRF protection
@@ -181,9 +256,20 @@ func dialPublicCameraHost(ctx context.Context, network, address string) (net.Con
 	return nil, fmt.Errorf("camera host has no reachable public address")
 }
 
+// isPublicCameraIP reports whether ip is a globally routable address that may be
+// dialled for a camera host.
+//
+// It delegates to the canonical security.IsPublicNetworkAddress boundary instead of
+// keeping a second, weaker list. A local copy is what let this path accept
+// 0.0.0.0/8, 100.64/10, the documentation ranges, 198.18/15 and 240/4 while the
+// browser, OSINT collectors and web fetch refused them (FIND-008). An address that
+// cannot be parsed is treated as non-public, so the dial path fails closed.
 func isPublicCameraIP(ip net.IP) bool {
-	return ip != nil && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsUnspecified() &&
-		!ip.IsLinkLocalUnicast() && !ip.IsLinkLocalMulticast() && !ip.IsMulticast()
+	address, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return false
+	}
+	return security.IsPublicNetworkAddress(address)
 }
 
 func isAllowedCameraImageType(contentType string) bool {
@@ -196,7 +282,6 @@ func isAllowedCameraImageType(contentType string) bool {
 }
 
 func (c *CCTVCollector) buildStandardCameraMesh() []GeoEntity {
-	now := time.Now().UTC()
 	rawCams := []struct {
 		id, name, city, country, frameURL string
 		lat, lon, az, pitch, fov, rangeM  float64
@@ -250,16 +335,21 @@ func (c *CCTVCollector) buildStandardCameraMesh() []GeoEntity {
 				Altitude:  15.0,
 				Heading:   c.az,
 			},
-			Timestamp:      now,
-			Freshness:      1.0,
-			Confidence:     100,
+			// Deliberately not verified. This function only knows the catalogue entry; whether
+			// the camera answers is established by the probe in Refresh, which sets these
+			// three fields on the entries that actually responded. Asserting them here would
+			// mean any future caller of this builder publishes unverified cameras as live
+			// ones, which is exactly the fault being removed.
+			Timestamp:      time.Time{},
+			Freshness:      0,
+			Confidence:     0,
 			Classification: "SURVEILLANCE_CAMERA",
 			Metadata: map[string]any{
-				"camera_id":  c.id,
-				"city":       c.city,
-				"country":    c.country,
-				"frame_url":  c.frameURL,
-				"pose":       pose,
+				"camera_id": c.id,
+				"city":      c.city,
+				"country":   c.country,
+				"frame_url": c.frameURL,
+				"pose":      pose,
 				"viewshed": map[string]float64{
 					"azimuth_deg": c.az,
 					"pitch_deg":   c.pitch,

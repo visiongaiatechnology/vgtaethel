@@ -3,13 +3,8 @@
 package handlers
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
-	"time"
 )
 
 // SpaceAnalysisPackage is one discrete telemetry domain analyzed before final synthesis.
@@ -53,11 +48,18 @@ type SpaceIntermediateReport struct {
 }
 
 // BuildSpaceAnalysisPackages returns ordered domain packages from a weather snapshot.
-// Order is fixed so the UI pipeline is deterministic and testable.
+// Order is fixed so the UI pipeline is deterministic and testable. A domain whose
+// source delivered nothing is labelled N/A and its facts say KEINE DATEN.
 func BuildSpaceAnalysisPackages(snap SpaceWeatherResponse) []SpaceAnalysisPackage {
-	gLabel := fmt.Sprintf("G%d", clampScale(snap.GScale))
-	rLabel := fmt.Sprintf("R%d", clampScale(snap.RScale))
-	sLabel := fmt.Sprintf("S%d", clampScale(snap.SScale))
+	gLabel := scaleText(snap.GScale, "G")
+	rLabel := scaleText(snap.RScale, "R")
+	sLabel := scaleText(snap.SScale, "S")
+	imfLevel, imfKnown := imfRiskLevel(snap)
+	imfLabel := "KEINE DATEN"
+	if imfKnown {
+		imfLabel = imfRiskLabelFromLevel(imfLevel)
+	}
+	auroraLabel := auroraRiskLabel(snap)
 
 	return []SpaceAnalysisPackage{
 		{
@@ -65,64 +67,64 @@ func BuildSpaceAnalysisPackages(snap SpaceWeatherResponse) []SpaceAnalysisPackag
 			Title:      "Geomagnetik · Kp / G / Dst",
 			Focus:      "Geomagnetische Sturmstufe, Dst und Feldstatus",
 			RiskDomain: "G",
-			RiskLevel:  clampScale(snap.GScale),
+			RiskLevel:  intOrZero(snap.GScale),
 			RiskLabel:  gLabel,
 			Facts: map[string]string{
-				"kp_index":          fmt.Sprintf("%.1f", snap.KpIndex),
-				"kp_status":         snap.KpStatus,
+				"kp_index":          spaceNumText(snap.KpIndex, "%.1f"),
+				"kp_status":         spaceStrText(snap.KpStatus),
 				"g_scale":           gLabel,
-				"dst_nt":            fmt.Sprintf("%.1f", snap.DstIndex),
-				"dst_status":        snap.DstStatus,
-				"geomagnetic_field": snap.GeomagneticField,
+				"dst_nt":            spaceNumText(snap.DstIndex, "%.1f"),
+				"dst_status":        spaceStrText(snap.DstStatus),
+				"geomagnetic_field": spaceStrText(snap.GeomagneticField),
 			},
-			PromptBrief: "Bewerte Kp, G-Skala und Dst. Nenne Auswirkungen auf GPS, Netze und HF. 4-7 Sätze, Deutsch, faktenbasiert.",
+			PromptBrief: "Bewerte Kp, G-Skala und Dst. Nenne Auswirkungen auf GPS, Netze und HF. 4-7 Sätze, Deutsch, faktenbasiert. Fehlende Messwerte als KEINE DATEN benennen, nicht schätzen.",
 		},
 		{
 			ID:         "flares",
 			Title:      "Flares · X-Ray / R-Skala",
 			Focus:      "Röntgenfluss, Flare-Historie und Radio-Blackout-Risiko",
 			RiskDomain: "R",
-			RiskLevel:  clampScale(snap.RScale),
+			RiskLevel:  intOrZero(snap.RScale),
 			RiskLabel:  rLabel,
 			Facts: map[string]string{
-				"xray_class":       snap.SolarXRayFlux,
-				"xray_flux":        fmt.Sprintf("%.3e", snap.XRayFlux),
+				"xray_class":       spaceStrText(snap.SolarXRayFlux),
+				"xray_flux":        spaceNumText(snap.XRayFlux, "%.3e"),
 				"r_scale":          rLabel,
-				"flare_max_72h":    snap.FlareMax72h,
-				"flare_last_class": snap.FlareLastClass,
-				"flare_last_time":  snap.FlareLastTime,
-				"sunspot_count":    fmt.Sprintf("%d", snap.SunspotCount),
+				"flare_max_72h":    spaceStrText(snap.FlareMax72h),
+				"flare_last_class": spaceStrText(snap.FlareLastClass),
+				"flare_last_time":  spaceStrText(snap.FlareLastTime),
+				"sunspot_count":    spaceIntText(snap.SunspotCount),
 			},
-			PromptBrief: "Bewerte aktuellen X-Ray-Fluss, R-Skala und Flare-Historie. Radio-Blackout-Risiko klar benennen. 4-7 Sätze, Deutsch.",
+			PromptBrief: "Bewerte aktuellen X-Ray-Fluss, R-Skala und Flare-Historie. Radio-Blackout-Risiko klar benennen. 4-7 Sätze, Deutsch. Fehlende Messwerte als KEINE DATEN benennen, nicht schätzen.",
 		},
 		{
 			ID:         "protons",
 			Title:      "Protonen · S-Skala",
 			Focus:      "Solar energetic particles und Radiation Storms",
 			RiskDomain: "S",
-			RiskLevel:  clampScale(snap.SScale),
+			RiskLevel:  intOrZero(snap.SScale),
 			RiskLabel:  sLabel,
 			Facts: map[string]string{
-				"proton_flux_10mev": fmt.Sprintf("%.2f", snap.ProtonFlux10MeV),
+				"proton_flux_10mev": spaceNumText(snap.ProtonFlux10MeV, "%.2f"),
 				"s_scale":           sLabel,
-				"prob_proton":       fmt.Sprintf("%d%%", snap.ProbProton),
+				"prob_proton":       spaceProbText(snap.ProbProton),
 			},
-			PromptBrief: "Bewerte Protonenfluss ≥10 MeV und S-Skala. Satelliten-/Polarflug-Risiken. 4-7 Sätze, Deutsch.",
+			PromptBrief: "Bewerte Protonenfluss ≥10 MeV und S-Skala. Satelliten-/Polarflug-Risiken. 4-7 Sätze, Deutsch. Fehlende Messwerte als KEINE DATEN benennen, nicht schätzen.",
 		},
 		{
 			ID:         "wind_imf",
 			Title:      "Sonnenwind · IMF Bt/Bz",
 			Focus:      "Solar wind speed/density und interplanetares Magnetfeld",
 			RiskDomain: "IMF",
-			RiskLevel:  imfRiskLevel(snap),
-			RiskLabel:  imfRiskLabel(snap),
+			RiskLevel:  imfLevel,
+			RiskLabel:  imfLabel,
 			Facts: map[string]string{
-				"wind_km_s": fmt.Sprintf("%.0f", snap.SolarWindSpeed),
-				"density":   fmt.Sprintf("%.1f", snap.SolarWindDensity),
-				"bt_nt":     fmt.Sprintf("%.1f", snap.BtTotal),
-				"bz_nt":     fmt.Sprintf("%.1f", snap.BzVector),
+				"wind_km_s": spaceNumText(snap.SolarWindSpeed, "%.0f"),
+				"density":   spaceNumText(snap.SolarWindDensity, "%.1f"),
+				"bt_nt":     spaceNumText(snap.BtTotal, "%.1f"),
+				"bz_nt":     spaceNumText(snap.BzVector, "%.1f"),
 			},
-			PromptBrief: "Bewerte Wind, Dichte, Bt und Bz (Süd/Nord). Coupling-Potenzial mit Magnetosphäre. 4-7 Sätze, Deutsch.",
+			PromptBrief: "Bewerte Wind, Dichte, Bt und Bz (Süd/Nord). Coupling-Potenzial mit Magnetosphäre. 4-7 Sätze, Deutsch. Fehlende Messwerte als KEINE DATEN benennen, nicht schätzen.",
 		},
 		{
 			ID:         "aurora",
@@ -130,27 +132,74 @@ func BuildSpaceAnalysisPackages(snap SpaceWeatherResponse) []SpaceAnalysisPackag
 			Focus:      "Polarlicht-Oval, Hemispheric Power und Mitteleuropa-Outlook",
 			RiskDomain: "AURORA",
 			RiskLevel:  auroraRiskLevel(snap),
-			RiskLabel:  auroraRiskLabel(snap),
+			RiskLabel:  auroraLabel,
 			Facts: map[string]string{
-				"activity":       snap.AuroraActivity,
-				"min_lat":        snap.AuroraMinLat,
-				"confidence":     fmt.Sprintf("%d%%", snap.AuroraConfidence),
-				"hemispheric_gw": fmt.Sprintf("%.1f", snap.AuroraHemispheric),
-				"geo_forecast":   snap.GeoForecast,
+				"activity":       spaceStrText(snap.AuroraActivity),
+				"min_lat":        spaceStrText(snap.AuroraMinLat),
+				"confidence":     spaceIntText(snap.AuroraConfidence),
+				"hemispheric_gw": spaceNumText(snap.AuroraHemispheric, "%.1f"),
+				"geo_forecast":   spaceStrText(snap.GeoForecast),
 			},
-			PromptBrief: "Bewerte Aurora-Lage und Sichtbarkeit für hohe/mittlere Breiten inkl. Mitteleuropa-Chance. 4-7 Sätze, Deutsch.",
+			PromptBrief: "Bewerte Aurora-Lage und Sichtbarkeit für hohe/mittlere Breiten inkl. Mitteleuropa-Chance. 4-7 Sätze, Deutsch. Fehlende Messwerte als KEINE DATEN benennen, nicht schätzen.",
 		},
 	}
 }
 
-// DeriveSpaceRiskClasses computes explicit risk tiers from the snapshot scales/telemetry.
-func DeriveSpaceRiskClasses(snap SpaceWeatherResponse) SpaceRiskClasses {
-	r := clampScale(snap.RScale)
-	s := clampScale(snap.SScale)
-	g := clampScale(snap.GScale)
-	imf := imfRiskLevel(snap)
+// scaleText renders an optional NOAA scale value without inventing a zero.
+func scaleText(value *int, prefix string) string {
+	if value == nil {
+		return "N/A"
+	}
+	return fmt.Sprintf("%s%d", prefix, clampScale(*value))
+}
 
-	score := r*12 + s*12 + g*14 + imf*8 + auroraRiskLevel(snap)*6
+func intOrZero(value *int) int {
+	if value == nil {
+		return 0
+	}
+	return clampScale(*value)
+}
+
+// DeriveSpaceRiskClasses computes explicit risk tiers from the snapshot scales and
+// telemetry. Missing domains contribute nothing: they are labelled N/A rather than
+// being treated as "quiet" (which would be an invented assessment).
+func DeriveSpaceRiskClasses(snap SpaceWeatherResponse) SpaceRiskClasses {
+	knownDomains := 0
+	for _, field := range []string{
+		"kp_index", "solar_wind_speed_km_s", "bt_total_nt", "bz_vector_nt",
+		"dst_index_nt", "xray_flux", "proton_flux_10mev", "aurora_north_power_gw",
+	} {
+		if fieldOKFromSnapshot(snap, field) {
+			knownDomains++
+		}
+	}
+	if knownDomains == 0 {
+		return SpaceRiskClasses{
+			Overall:    "UNBEKANNT",
+			RadioR:     "N/A",
+			RadiationS: "N/A",
+			GeomagG:    "N/A",
+			WindIMF:    "KEINE DATEN",
+			Aurora:     "KEINE DATEN",
+			Summary:    "Keine Weltraumwetter-Telemetrie verfügbar — es wird bewusst kein Risiko geschätzt.",
+		}
+	}
+
+	r := intOrZero(snap.RScale)
+	s := intOrZero(snap.SScale)
+	g := intOrZero(snap.GScale)
+	imf, imfKnown := imfRiskLevel(snap)
+	imfLabel := "KEINE DATEN"
+	if imfKnown {
+		imfLabel = imfRiskLabelFromLevel(imf)
+	}
+	imfContribution := 0
+	if imfKnown {
+		imfContribution = imf * 8
+	}
+	auroraContribution := auroraRiskLevel(snap) * 6
+
+	score := r*12 + s*12 + g*14 + imfContribution + auroraContribution
 	if score > 100 {
 		score = 100
 	}
@@ -167,16 +216,19 @@ func DeriveSpaceRiskClasses(snap SpaceWeatherResponse) SpaceRiskClasses {
 	}
 
 	summary := fmt.Sprintf("Gesamt %s (%d/100) · %s · %s · %s · IMF %s · Aurora %s",
-		overall, score, fmt.Sprintf("R%d", r), fmt.Sprintf("S%d", s), fmt.Sprintf("G%d", g),
-		imfRiskLabel(snap), auroraRiskLabel(snap))
+		overall, score, scaleText(snap.RScale, "R"), scaleText(snap.SScale, "S"),
+		scaleText(snap.GScale, "G"), imfLabel, auroraRiskLabel(snap))
+	if knownDomains < 5 {
+		summary += " · Teilquellen fehlen (Risiko nur aus verfügbaren Messwerten)"
+	}
 
 	return SpaceRiskClasses{
 		Overall:      overall,
 		OverallScore: score,
-		RadioR:       fmt.Sprintf("R%d", r),
-		RadiationS:   fmt.Sprintf("S%d", s),
-		GeomagG:      fmt.Sprintf("G%d", g),
-		WindIMF:      imfRiskLabel(snap),
+		RadioR:       scaleText(snap.RScale, "R"),
+		RadiationS:   scaleText(snap.SScale, "S"),
+		GeomagG:      scaleText(snap.GScale, "G"),
+		WindIMF:      imfLabel,
 		Aurora:       auroraRiskLabel(snap),
 		Summary:      summary,
 	}
@@ -259,28 +311,45 @@ func clampScale(v int) int {
 	return v
 }
 
-func imfRiskLevel(snap SpaceWeatherResponse) int {
-	level := 0
-	if snap.SolarWindSpeed >= 500 {
+// imfRiskLevel derives an IMF/wind risk level. ok=false means the inputs were not
+// delivered by a source, which must not be scored as "low risk".
+func imfRiskLevel(snap SpaceWeatherResponse) (level int, ok bool) {
+	windKnown := fieldOKFromSnapshot(snap, "solar_wind_speed_km_s") && snap.SolarWindSpeed != nil
+	btKnown := fieldOKFromSnapshot(snap, "bt_total_nt") && snap.BtTotal != nil
+	bzKnown := fieldOKFromSnapshot(snap, "bz_vector_nt") && snap.BzVector != nil
+	if !windKnown && !btKnown && !bzKnown {
+		return 0, false
+	}
+	wind, bt, bz := 0.0, 0.0, 0.0
+	if windKnown {
+		wind = *snap.SolarWindSpeed
+	}
+	if btKnown {
+		bt = *snap.BtTotal
+	}
+	if bzKnown {
+		bz = *snap.BzVector
+	}
+	if wind >= 500 {
 		level = 1
 	}
-	if snap.SolarWindSpeed >= 600 || snap.BtTotal >= 15 {
+	if wind >= 600 || bt >= 15 {
 		level = 2
 	}
-	if snap.SolarWindSpeed >= 700 || snap.BtTotal >= 25 || snap.BzVector <= -10 {
+	if wind >= 700 || bt >= 25 || bz <= -10 {
 		level = 3
 	}
-	if snap.BzVector <= -15 && snap.BtTotal >= 20 {
+	if bz <= -15 && bt >= 20 {
 		level = 4
 	}
-	if snap.BzVector <= -20 && snap.SolarWindSpeed >= 700 {
+	if bz <= -20 && wind >= 700 {
 		level = 5
 	}
-	return level
+	return level, true
 }
 
-func imfRiskLabel(snap SpaceWeatherResponse) string {
-	switch imfRiskLevel(snap) {
+func imfRiskLabelFromLevel(level int) string {
+	switch level {
 	case 0, 1:
 		return "LOW"
 	case 2:
@@ -293,22 +362,37 @@ func imfRiskLabel(snap SpaceWeatherResponse) string {
 }
 
 func auroraRiskLevel(snap SpaceWeatherResponse) int {
-	if snap.GScale >= 4 || snap.KpIndex >= 7 {
+	kpKnown := fieldOKFromSnapshot(snap, "kp_index") && snap.KpIndex != nil
+	gKnown := fieldOKFromSnapshot(snap, "g_scale") && snap.GScale != nil
+	if !kpKnown && !gKnown {
+		return 0
+	}
+	kp := 0.0
+	if kpKnown {
+		kp = *snap.KpIndex
+	}
+	g := 0
+	if gKnown {
+		g = *snap.GScale
+	}
+	switch {
+	case g >= 4 || kp >= 7:
 		return 4
-	}
-	if snap.GScale >= 2 || snap.KpIndex >= 5 {
+	case g >= 2 || kp >= 5:
 		return 3
-	}
-	if snap.GScale >= 1 || snap.KpIndex >= 4 {
+	case g >= 1 || kp >= 4:
 		return 2
-	}
-	if snap.KpIndex >= 3 {
+	case kp >= 3:
 		return 1
+	default:
+		return 0
 	}
-	return 0
 }
 
 func auroraRiskLabel(snap SpaceWeatherResponse) string {
+	if !fieldOKFromSnapshot(snap, "kp_index") || snap.KpIndex == nil {
+		return "KEINE DATEN"
+	}
 	switch auroraRiskLevel(snap) {
 	case 0:
 		return "QUIET"
@@ -319,218 +403,4 @@ func auroraRiskLabel(snap SpaceWeatherResponse) string {
 	default:
 		return "EXTREME"
 	}
-}
-
-func factsBlock(facts map[string]string) string {
-	keys := make([]string, 0, len(facts))
-	for k := range facts {
-		keys = append(keys, k)
-	}
-	for i := 0; i < len(keys); i++ {
-		for j := i + 1; j < len(keys); j++ {
-			if keys[j] < keys[i] {
-				keys[i], keys[j] = keys[j], keys[i]
-			}
-		}
-	}
-	var b strings.Builder
-	for _, k := range keys {
-		fmt.Fprintf(&b, "- %s: %s\n", k, facts[k])
-	}
-	return b.String()
-}
-
-func marshalSpaceChatRequest(modelID, systemPrompt, userPrompt string) ([]byte, error) {
-	msgObj := map[string]string{"role": "user", "content": userPrompt}
-	msgBytes, err := json.Marshal(msgObj)
-	if err != nil {
-		return nil, err
-	}
-	if state != nil && state.providers != nil {
-		if selected, _ := state.providers.SelectAvailable(modelID, state, false, false); selected.ID != "" {
-			modelID = selected.ID
-		}
-	}
-	chatReq := ChatRequest{
-		ModelID:             modelID,
-		SystemPrompt:        systemPrompt,
-		Messages:            []json.RawMessage{json.RawMessage(msgBytes)},
-		Temperature:         0.2,
-		UseTools:            false,
-		ReasoningEffort:     "low",
-		ReasoningVisibility: "hidden",
-	}
-	return json.Marshal(chatReq)
-}
-
-func invokeSpaceChatRaw(bodyBytes []byte) (string, error) {
-	if len(bodyBytes) == 0 {
-		return "", fmt.Errorf("empty chat request")
-	}
-	if state == nil || state.providers == nil {
-		return "", fmt.Errorf("chat core unavailable")
-	}
-	req, err := http.NewRequest(http.MethodPost, "/v1/chat", bytes.NewReader(bodyBytes))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	handleChat(rec, req)
-	if rec.Code >= 400 {
-		snippet := rec.Body.String()
-		if len(snippet) > 200 {
-			snippet = snippet[:200] + "…"
-		}
-		return "", fmt.Errorf("chat status %d: %s", rec.Code, snippet)
-	}
-	return parseInternalSSE(rec.Body.String())
-}
-
-func writeAnalysisSSE(w http.ResponseWriter, flusher http.Flusher, eventType string, payload interface{}) {
-	body, err := json.Marshal(map[string]interface{}{
-		"type": eventType,
-		"data": payload,
-		"ts":   time.Now().UTC().Format(time.RFC3339),
-	})
-	if err != nil {
-		return
-	}
-	fmt.Fprintf(w, "data: %s\n\n", body)
-	if flusher != nil {
-		flusher.Flush()
-	}
-}
-
-// HandleSpaceAnalysis runs the multi-package pipeline and streams SSE progress events.
-func HandleSpaceAnalysis(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
-		return
-	}
-	var req SpaceAnalysisRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
-		return
-	}
-
-	var snap SpaceWeatherResponse
-	if req.Snapshot != nil {
-		snap = *req.Snapshot
-	} else {
-		snap = buildSpaceWeatherLive()
-	}
-	if strings.TrimSpace(snap.Timestamp) == "" {
-		snap.Timestamp = time.Now().UTC().Format(time.RFC3339)
-	}
-
-	packages := BuildSpaceAnalysisPackages(snap)
-	risks := DeriveSpaceRiskClasses(snap)
-	modelID := strings.TrimSpace(req.ModelID)
-
-	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache, no-store")
-	w.Header().Set("X-Accel-Buffering", "no")
-	flusher, _ := w.(http.Flusher)
-
-	writeAnalysisSSE(w, flusher, "pipeline", map[string]interface{}{
-		"packages":     packages,
-		"risk_classes": risks,
-		"timestamp":    snap.Timestamp,
-	})
-
-	systemPkg := "Du bist Aethel Space Analyst. Antworte auf Deutsch, präzise, ohne Tools, ohne erfundene Messwerte. Nutze nur die gelieferten Fakten."
-	intermediates := make([]SpaceIntermediateReport, 0, len(packages))
-
-	for _, pkg := range packages {
-		writeAnalysisSSE(w, flusher, "step_start", map[string]interface{}{
-			"id":         pkg.ID,
-			"title":      pkg.Title,
-			"risk_label": pkg.RiskLabel,
-			"focus":      pkg.Focus,
-		})
-
-		userPrompt := fmt.Sprintf("DATENPAKET: %s\nFOKUS: %s\nRISIKO: %s\nFAKTEN:\n%s\n\n%s",
-			pkg.Title, pkg.Focus, pkg.RiskLabel, factsBlock(pkg.Facts), pkg.PromptBrief)
-
-		body, src := "", "deterministic"
-		if bodyBytes, err := marshalSpaceChatRequest(modelID, systemPkg, userPrompt); err == nil {
-			if text, err := invokeSpaceChatRaw(bodyBytes); err == nil && strings.TrimSpace(text) != "" {
-				body = strings.TrimSpace(text)
-				src = "model"
-			} else {
-				body = DeterministicPackageNote(pkg, snap)
-				if err != nil {
-					body += fmt.Sprintf("\n\n_(Modell-Hinweis: %s — deterministischer Fallback.)_\n", truncateSpaceErr(err.Error(), 120))
-				}
-			}
-		} else {
-			body = DeterministicPackageNote(pkg, snap)
-		}
-
-		ir := SpaceIntermediateReport{
-			PackageID: pkg.ID,
-			Title:     pkg.Title,
-			RiskLabel: pkg.RiskLabel,
-			Body:      body,
-			Source:    src,
-		}
-		intermediates = append(intermediates, ir)
-		writeAnalysisSSE(w, flusher, "step_done", ir)
-	}
-
-	writeAnalysisSSE(w, flusher, "step_start", map[string]interface{}{
-		"id":         "synthesis",
-		"title":      "Finale Synthese",
-		"risk_label": risks.Overall,
-		"focus":      "Zusammenführung aller Domänenberichte",
-	})
-
-	var synthBuilder strings.Builder
-	for _, ir := range intermediates {
-		fmt.Fprintf(&synthBuilder, "## %s (%s)\n%s\n\n", ir.Title, ir.RiskLabel, ir.Body)
-	}
-	synthPrompt := fmt.Sprintf(`Erstelle eine knappe Executive-Synthese (max 12 Sätze) auf Deutsch aus den Domänenberichten.
-Gesamtrisiko: %s (%d/100). Skalen: %s %s %s. IMF: %s. Aurora: %s.
-
-Domänenberichte:
-%s
-
-Strukturiere: 1) Lagebild 2) Kritische Risiken 3) Betroffene Systeme 4) Beobachtungspunkte.
-Erfinde keine neuen Messwerte.`, risks.Overall, risks.OverallScore, risks.RadioR, risks.RadiationS, risks.GeomagG, risks.WindIMF, risks.Aurora, synthBuilder.String())
-
-	modelSynth := ""
-	synthSource := "deterministic"
-	if bodyBytes, err := marshalSpaceChatRequest(modelID, systemPkg, synthPrompt); err == nil {
-		if text, err := invokeSpaceChatRaw(bodyBytes); err == nil && strings.TrimSpace(text) != "" {
-			modelSynth = strings.TrimSpace(text)
-			synthSource = "model"
-		}
-	}
-
-	finalMD := BuildFinalReportMarkdown(snap, risks, intermediates, modelSynth)
-	writeAnalysisSSE(w, flusher, "step_done", SpaceIntermediateReport{
-		PackageID: "synthesis",
-		Title:     "Finale Synthese",
-		RiskLabel: risks.Overall,
-		Body:      modelSynth,
-		Source:    synthSource,
-	})
-	writeAnalysisSSE(w, flusher, "final", map[string]interface{}{
-		"report":           finalMD,
-		"risk_classes":     risks,
-		"intermediates":    intermediates,
-		"synthesis_source": synthSource,
-	})
-	fmt.Fprint(w, "data: [DONE]\n\n")
-	if flusher != nil {
-		flusher.Flush()
-	}
-}
-
-func truncateSpaceErr(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
 }

@@ -2,6 +2,10 @@ package geoint
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -151,3 +155,94 @@ func TestGeoEntityBusPrunesExpiredMovingTracks(t *testing.T) {
 		t.Fatal("current track was removed")
 	}
 }
+
+func TestAircraftCollectorUsesAdsbLolPointFallbackDuringOpenSkyCooldown(t *testing.T) {
+	bus := NewGeoEntityBus()
+	collector := NewAircraftCollector(bus)
+	collector.cooldownEnd = time.Now().Add(4 * time.Minute)
+	collector.SetFocusPoint(51.1657, 10.4515)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "/v2/mil") {
+			_, _ = w.Write([]byte(`{"ac":[{"hex":"ae1234","flight":"NATO01","lat":52.1,"lon":9.2,"alt_baro":28000,"track":90,"gs":420}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ac":[{"hex":"3c6541","flight":"DLH123","lat":50.1,"lon":8.6,"alt_baro":32000,"track":240,"gs":440}]}`))
+	}))
+	defer srv.Close()
+
+	origClient := collector.client
+	collector.client = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			cloned := req.Clone(req.Context())
+			cloned.URL.Scheme = "http"
+			cloned.URL.Host = strings.TrimPrefix(srv.URL, "http://")
+			return origClient.Transport.RoundTrip(cloned)
+		}),
+	}
+	if origClient.Transport == nil {
+		collector.client = &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				cloned := req.Clone(req.Context())
+				cloned.URL.Scheme = "http"
+				cloned.URL.Host = strings.TrimPrefix(srv.URL, "http://")
+				return http.DefaultTransport.RoundTrip(cloned)
+			}),
+		}
+	}
+
+	entities, err := collector.Refresh(context.Background())
+	if err != nil {
+		t.Fatalf("refresh failed: %v", err)
+	}
+	if len(entities) < 2 {
+		t.Fatalf("expected both military and regional civil aircraft, got %d", len(entities))
+	}
+	if _, ok := bus.Get("air:3c6541"); !ok {
+		t.Fatal("missing civil aircraft from adsb.lol fallback during OpenSky cooldown")
+	}
+	if _, ok := bus.Get("air:ae1234"); !ok {
+		t.Fatal("missing military aircraft from adsb.lol")
+	}
+}
+
+func TestVesselCollectorIngestsPublicDigitrafficGeoJSON(t *testing.T) {
+	bus := NewGeoEntityBus()
+	collector := NewVesselCollector(bus)
+	collector.SetPublicAISFeedEnabled(true)
+
+	nowSec := time.Now().UTC().Unix()
+	payload, _ := json.Marshal(map[string]any{
+		"type": "FeatureCollection",
+		"features": []map[string]any{
+			{
+				"type":     "Feature",
+				"geometry": map[string]any{"type": "Point", "coordinates": []float64{10.75, 59.89}},
+				"properties": map[string]any{
+					"mmsi": 257123450, "sog": 12.4, "cog": 182.0, "heading": 180, "navStat": 0, "time": nowSec,
+				},
+			},
+			{
+				"type":       "Feature",
+				"geometry":   map[string]any{"type": "Point", "coordinates": []float64{0, 0}},
+				"properties": map[string]any{"mmsi": 999, "sog": 0, "time": nowSec},
+			},
+		},
+	})
+	collector.client = &http.Client{
+		Transport: stubTransport{status: http.StatusOK, contentType: "application/json", body: string(payload)},
+	}
+
+	vessels, err := collector.Refresh(context.Background())
+	if err != nil || len(vessels) != 1 {
+		t.Fatalf("expected 1 valid vessel (skipping 0,0), got %d err=%v", len(vessels), err)
+	}
+	if vessels[0].ID != "vessel:257123450" || vessels[0].Source != "digitraffic.fi" {
+		t.Fatalf("unexpected vessel: %+v", vessels[0])
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

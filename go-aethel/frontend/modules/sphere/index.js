@@ -44,18 +44,49 @@ const appRenderers = {
     notes: renderNotesApp
 };
 
+function removeLegacyStaticWindow(appID) {
+    const legacyIds = appID ? [`sphere-window-${appID}`] : ['sphere-window-editor', 'sphere-window-browser', 'sphere-window-terminal'];
+    for (const id of legacyIds) {
+        const el = document.getElementById(id);
+        if (el && !el.classList.contains('sphere-app-window')) {
+            el.remove();
+        }
+    }
+}
+
+function updateDockIndicators() {
+    document.querySelectorAll('.sphere-dock-item').forEach(btn => {
+        const id = btn.dataset.app;
+        if (!id) return;
+        const win = document.getElementById(`sphere-window-${id}`);
+        const isOpen = Boolean(win && !win.classList.contains('hidden') && !win.classList.contains('hidden-vdesktop'));
+        btn.classList.toggle('active', isOpen);
+    });
+}
+
 /**
  * Open or restore a Sphere application window
  * @param {string} appID
+ * @param {{objectId?: string}} [selection] optional entity to select after the app renders
  */
-export function openSphereApp(appID) {
+export function openSphereApp(appID, selection = null) {
+    removeLegacyStaticWindow(appID);
     let win = document.getElementById(`sphere-window-${appID}`);
     if (!win) {
         win = createSphereWindow(appID);
     }
     if (!win) return;
 
-    win.classList.remove('hidden', 'minimized');
+    const objectId = selection && selection.objectId ? String(selection.objectId) : '';
+    if (objectId) {
+        // The app reads this once during its render and selects that object. Rendering is
+        // forced even when the window was already open, otherwise a second deep link into
+        // the same app would be ignored.
+        window.__aethelSphereSelection = { app: appID, objectId };
+        delete win.dataset.rendered;
+    }
+
+    win.classList.remove('hidden', 'hidden-vdesktop', 'minimized');
     focusWindow(win);
 
     const body = win.querySelector('.sphere-app-body');
@@ -65,6 +96,7 @@ export function openSphereApp(appID) {
         void renderer(body);
     }
 
+    updateDockIndicators();
     contextBus.updateContext({ focusedApp: appID, focusedWindowId: win.id });
 }
 
@@ -72,7 +104,8 @@ export function openSphereApp(appID) {
  * Master Setup of Sphere 2.0 Workspace
  */
 export function setupSphereWorkspace() {
-    setupDesktopEnvironment();
+    removeLegacyStaticWindow(null);
+    setupDesktopEnvironment({ onOpenApp: openSphereApp, onWindowsChanged: updateDockIndicators });
     setupCommandPalette();
     setupAethelSidecar();
 
@@ -93,9 +126,7 @@ export function setupSphereWorkspace() {
             e.preventDefault();
             const input = document.getElementById('sphere-command-input');
             if (input && input.value.trim()) {
-                const q = input.value.trim();
                 input.value = '';
-                // Trigger command palette or direct execution
                 openCommandPalette();
             }
         });
@@ -108,6 +139,7 @@ export function setupSphereWorkspace() {
         openSphereApp('dashboard');
         openSphereApp('writer');
     }
+    updateDockIndicators();
 }
 
 // Global hook

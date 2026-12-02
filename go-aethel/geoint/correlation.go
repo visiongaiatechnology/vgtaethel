@@ -59,15 +59,15 @@ func (e *CorrelationEngine) AnalyzeCrossModalPatterns(ctx context.Context) []Cor
 
 			if dist <= e.proximityKm && timeDiff <= e.maxWindow.Minutes() {
 				event := CorrelatedEvent{
-					ID:        fmt.Sprintf("corr-strike-%s-%s", air.ID, fire.ID),
-					Title:     fmt.Sprintf("Kinetic / Strike Correlation: %s near %s", air.Label, fire.Label),
-					Summary:   fmt.Sprintf("Military flight %s detected within %.1f km of a thermal anomaly (%s) within a %.0f minute temporal window.", air.Label, dist, fire.Label, timeDiff),
-					CenterLat: (air.Position.Latitude + fire.Position.Latitude) / 2.0,
-					CenterLon: (air.Position.Longitude + fire.Position.Longitude) / 2.0,
-					Confidence: 0.88,
+					ID:                    fmt.Sprintf("corr-strike-%s-%s", air.ID, fire.ID),
+					Title:                 fmt.Sprintf("Kinetic / Strike Correlation: %s near %s", air.Label, fire.Label),
+					Summary:               fmt.Sprintf("Military flight %s detected within %.1f km of a thermal anomaly (%s) within a %.0f minute temporal window.", air.Label, dist, fire.Label, timeDiff),
+					CenterLat:             (air.Position.Latitude + fire.Position.Latitude) / 2.0,
+					CenterLon:             (air.Position.Longitude + fire.Position.Longitude) / 2.0,
+					Confidence:            0.88,
 					TemporalWindowMinutes: timeDiff,
-					PrimaryType: TypeConflict,
-					EntityIDs:   []string{air.ID, fire.ID},
+					PrimaryType:           TypeConflict,
+					EntityIDs:             []string{air.ID, fire.ID},
 					Evidence: []string{
 						fmt.Sprintf("ADS-B fix: %s (%s)", air.Label, air.Classification),
 						fmt.Sprintf("Thermal signature: %s", fire.Label),
@@ -97,15 +97,15 @@ func (e *CorrelationEngine) AnalyzeCrossModalPatterns(ctx context.Context) []Cor
 
 			if dist <= 150.0 && timeDiff <= 120.0 {
 				event := CorrelatedEvent{
-					ID:        fmt.Sprintf("corr-disaster-%s-%s", quake.ID, item.ID),
-					Title:     fmt.Sprintf("Seismic & Humanitarian Correlation: %s", quake.Label),
-					Summary:   fmt.Sprintf("Major earthquake %s corroborated by nearby incident/report %s (distance %.1f km).", quake.Label, item.Label, dist),
-					CenterLat: quake.Position.Latitude,
-					CenterLon: quake.Position.Longitude,
-					Confidence: 0.94,
+					ID:                    fmt.Sprintf("corr-disaster-%s-%s", quake.ID, item.ID),
+					Title:                 fmt.Sprintf("Seismic & Humanitarian Correlation: %s", quake.Label),
+					Summary:               fmt.Sprintf("Major earthquake %s corroborated by nearby incident/report %s (distance %.1f km).", quake.Label, item.Label, dist),
+					CenterLat:             quake.Position.Latitude,
+					CenterLon:             quake.Position.Longitude,
+					Confidence:            0.94,
 					TemporalWindowMinutes: timeDiff,
-					PrimaryType: TypeEarthquake,
-					EntityIDs:   []string{quake.ID, item.ID},
+					PrimaryType:           TypeEarthquake,
+					EntityIDs:             []string{quake.ID, item.ID},
 					Evidence: []string{
 						fmt.Sprintf("USGS seismic detection: M%.1f", mag),
 						fmt.Sprintf("OSINT Report: %s", item.Label),

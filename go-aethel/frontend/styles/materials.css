@@ -12,8 +12,11 @@
 .panel-success { border-color:rgba(90,225,180,.26); }
 .panel-interactive { transition:transform var(--a-normal) var(--a-ease),border-color var(--a-normal),background var(--a-normal); }
 .panel-interactive:hover { transform:translateY(-1px); border-color:var(--a-border-active); background:linear-gradient(145deg,rgba(20,46,59,.62),rgba(7,20,29,.56)); }
-.modal-overlay { background:rgba(1,7,12,.68) !important; backdrop-filter:blur(18px) saturate(90%); }
-.modal-overlay > .glass-card { backdrop-filter:blur(var(--a-blur-lg)) saturate(128%); }
+/* Full-screen modal scrim: no full-viewport backdrop blur (measured as the most
+   expensive glass surface). Depth comes from the layered scrim + the blur on the
+   dialog card itself. */
+.modal-overlay { background:radial-gradient(ellipse 120% 90% at 50% 0%,rgba(8,20,32,.72),rgba(1,6,11,.86)) !important; backdrop-filter:none; }
+.modal-overlay > .glass-card { backdrop-filter:none; }
 .vgt-view-header, .ds-page-header { border:1px solid var(--a-border); border-radius:var(--a-radius-md); background:linear-gradient(110deg,rgba(19,42,54,.6),rgba(6,17,25,.5)); box-shadow:var(--a-shadow-panel); }
 .vgt-view-title, .ds-title { color:var(--a-text); letter-spacing:.01em; }
 .vgt-view-description, .ds-subtitle { color:var(--a-text-dim); }

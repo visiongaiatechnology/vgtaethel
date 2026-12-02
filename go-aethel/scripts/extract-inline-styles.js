@@ -9,7 +9,6 @@ const targets = [
     'frontend/app.js',
     'frontend/modules/alarm_engine.js',
     'frontend/modules/chat.js',
-    'frontend/modules/chat_addmessage.js',
     'frontend/modules/emergency_overlay.js',
     'frontend/modules/sphere.js',
     'frontend/modules/osint/selection_and_chat.js',

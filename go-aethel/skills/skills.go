@@ -25,6 +25,7 @@ type VgtSkill interface {
 
 // SkillRegistry holds all available system tools
 type SkillRegistry struct {
+	mu     sync.RWMutex
 	skills map[string]VgtSkill
 }
 
@@ -35,16 +36,32 @@ func NewSkillRegistry() *SkillRegistry {
 }
 
 func (sr *SkillRegistry) Register(skill VgtSkill) {
+	sr.mu.Lock()
+	defer sr.mu.Unlock()
 	sr.skills[skill.Name()] = skill
 }
 
+func (sr *SkillRegistry) UnregisterPrefix(prefix string) {
+	sr.mu.Lock()
+	defer sr.mu.Unlock()
+	for name := range sr.skills {
+		if strings.HasPrefix(name, prefix) {
+			delete(sr.skills, name)
+		}
+	}
+}
+
 func (sr *SkillRegistry) Get(name string) (VgtSkill, bool) {
+	sr.mu.RLock()
+	defer sr.mu.RUnlock()
 	s, ok := sr.skills[name]
 	return s, ok
 }
 
 // ToToolDefinitions converts skills to the OpenAI schema format
 func (sr *SkillRegistry) ToToolDefinitions() []interface{} {
+	sr.mu.RLock()
+	defer sr.mu.RUnlock()
 	var defs []interface{}
 	for _, s := range sr.skills {
 		defs = append(defs, map[string]interface{}{
@@ -60,7 +77,6 @@ func (sr *SkillRegistry) ToToolDefinitions() []interface{} {
 }
 
 // Sandbox validation helper
-
 
 var forbiddenShellMeta = regexp.MustCompile(`[;&|><` + "`" + `$]|\$\(|\r|\n`)
 
@@ -132,22 +148,13 @@ func TrustedExecutable(name string) string {
 	return ""
 }
 
-
-
-
-
 // canonicalTarget resolves the closest existing parent before checking a file
 // target. Windows may expose the same path through a short 8.3 alias, so raw
 // string-prefix comparisons are not a safe authorization boundary.
 
-
 func validatePath(pathStr string) (string, error) {
 	return security.ValidatePathForAccess(pathStr, security.MountRead)
 }
-
-
-
-
 
 func resolveCommandPath(command string) string {
 	return TrustedExecutable(strings.ToLower(strings.TrimSpace(command)))

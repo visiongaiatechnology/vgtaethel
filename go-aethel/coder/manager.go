@@ -22,6 +22,13 @@ type Manager struct {
 	filePath string
 	sessions map[string]CoderSession
 	tracker  RepositoryTracker
+	// Persistence is serialised separately from state so a sealed write never runs
+	// while the session lock is held. Sync is driven by the VGT Code poll, so
+	// holding the lock across the write made the session list unreadable for the
+	// duration of every poll cycle.
+	persistMu         sync.Mutex
+	revision          uint64
+	persistedRevision uint64
 }
 
 func NewManager(filePath string) *Manager {
@@ -57,14 +64,22 @@ func (manager *Manager) Create(projectRoot, request, workerModel, orchestratorMo
 	session.Events = append(session.Events, CoderEvent{ID: id + "-event-1", SessionID: id, Timestamp: now, Type: "PLAN", Status: EventQueued, Title: "Coding session created", Summary: "Project boundary and baseline captured."})
 	manager.mu.Lock()
 	manager.sessions[id] = session
-	err = manager.saveLocked()
+	data, revision, encodeErr := manager.encodeLocked()
 	manager.mu.Unlock()
-	return cloneSession(session), err
+	if encodeErr != nil {
+		return CoderSession{}, encodeErr
+	}
+	return cloneSession(session), manager.persist(data, revision)
 }
 
 func (manager *Manager) BindRun(sessionID, runID string) (CoderSession, error) {
 	manager.mu.Lock()
-	defer manager.mu.Unlock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			manager.mu.Unlock()
+		}
+	}()
 	session, ok := manager.sessions[sessionID]
 	if !ok {
 		return CoderSession{}, errors.New("coder session not found")
@@ -72,7 +87,13 @@ func (manager *Manager) BindRun(sessionID, runID string) (CoderSession, error) {
 	session.RunID = runID
 	session.Status = StatusPlanning
 	manager.sessions[sessionID] = session
-	if err := manager.saveLocked(); err != nil {
+	data, revision, encodeErr := manager.encodeLocked()
+	if encodeErr != nil {
+		return CoderSession{}, encodeErr
+	}
+	manager.mu.Unlock()
+	unlocked = true
+	if err := manager.persist(data, revision); err != nil {
 		return CoderSession{}, err
 	}
 	return cloneSession(session), nil
@@ -80,13 +101,18 @@ func (manager *Manager) BindRun(sessionID, runID string) (CoderSession, error) {
 
 func (manager *Manager) Sync(sessionID string, run agent.AgentRun) (CoderSession, error) {
 	manager.mu.Lock()
-	defer manager.mu.Unlock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			manager.mu.Unlock()
+		}
+	}()
 	session, ok := manager.sessions[sessionID]
 	if !ok {
 		return CoderSession{}, errors.New("coder session not found")
 	}
 	session.Status = mapRunStatus(run)
-	session.LastActivityAt = run.UpdatedAt.UTC()
+	session.LastActivityAt = latestRunActivity(run)
 	session.CanCancel = !terminalStatus(session.Status)
 	session.Health, session.HealthMessage = healthForRun(session, run)
 	session.AgentSummary = run.FinalReport
@@ -97,6 +123,7 @@ func (manager *Manager) Sync(sessionID string, run agent.AgentRun) (CoderSession
 	session.DurationMS = durationMilliseconds(session.StartedAt, session.FinishedAt)
 	session.Events = eventsFromRun(session.SessionID, run)
 	session.ValidationResults = validationsFromRun(run)
+	session.Verification = verificationFromRun(run)
 	shouldTrack := false
 	if !terminalStatus(session.Status) {
 		shouldTrack = time.Since(session.LastTrackedAt) >= 300*time.Millisecond
@@ -123,17 +150,28 @@ func (manager *Manager) Sync(sessionID string, run agent.AgentRun) (CoderSession
 	}
 	session.Stats = statsForSession(session, run)
 	manager.sessions[sessionID] = session
-	if err := manager.saveLocked(); err != nil {
+	// Sync runs on every VGT Code poll, so the sealed write must not run while the
+	// session lock is held.
+	data, revision, encodeErr := manager.encodeLocked()
+	if encodeErr != nil {
+		return CoderSession{}, encodeErr
+	}
+	manager.mu.Unlock()
+	unlocked = true
+	if err := manager.persist(data, revision); err != nil {
 		return CoderSession{}, err
 	}
 	return cloneSession(session), nil
 }
 
+// healthForRun derives the operator-facing health indicator from the run
+// liveness heartbeat. UpdatedAt only tracks durable state transitions, so a
+// long provider inference would otherwise be reported as stalled.
 func healthForRun(session CoderSession, run agent.AgentRun) (string, string) {
 	if terminalStatus(session.Status) {
 		return "TERMINAL", string(session.Status)
 	}
-	age := time.Since(run.UpdatedAt)
+	age := time.Since(latestRunActivity(run))
 	if age >= 90*time.Second {
 		return "STALLED", fmt.Sprintf("KEIN HEARTBEAT · %ds · WATCHDOG AKTIV", int(age.Seconds()))
 	}
@@ -141,6 +179,16 @@ func healthForRun(session CoderSession, run agent.AgentRun) (string, string) {
 		return "QUIET", fmt.Sprintf("MODELL ARBEITET · %ds", int(age.Seconds()))
 	}
 	return "HEALTHY", "LIVE · HEARTBEAT OK"
+}
+
+// latestRunActivity returns the newest liveness signal of a run. The durable
+// state marker alone understates activity during a long provider turn.
+func latestRunActivity(run agent.AgentRun) time.Time {
+	newest := run.UpdatedAt.UTC()
+	if run.HeartbeatAt.After(newest) {
+		newest = run.HeartbeatAt.UTC()
+	}
+	return newest
 }
 
 func (manager *Manager) Get(sessionID string) (CoderSession, bool) {
@@ -185,7 +233,12 @@ func (manager *Manager) Diff(sessionID, path, scope string) (CoderDiff, error) {
 
 func (manager *Manager) MarkFailed(sessionID, reason string) {
 	manager.mu.Lock()
-	defer manager.mu.Unlock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			manager.mu.Unlock()
+		}
+	}()
 	session, ok := manager.sessions[sessionID]
 	if !ok {
 		return
@@ -196,7 +249,12 @@ func (manager *Manager) MarkFailed(sessionID, reason string) {
 	session.DurationMS = durationMilliseconds(session.StartedAt, session.FinishedAt)
 	session.Warnings = appendUnique(session.Warnings, clamp(reason, 500))
 	manager.sessions[sessionID] = session
-	_ = manager.saveLocked()
+	data, revision, encodeErr := manager.encodeLocked()
+	if encodeErr == nil {
+		manager.mu.Unlock()
+		unlocked = true
+		_ = manager.persist(data, revision)
+	}
 }
 
 func (manager *Manager) load() error {
@@ -219,7 +277,19 @@ func (manager *Manager) load() error {
 	return nil
 }
 
+// saveLocked persists the session list while the caller holds the store lock. It
+// keeps the original contract for callers that are not converted yet.
 func (manager *Manager) saveLocked() error {
+	data, revision, err := manager.encodeLocked()
+	if err != nil {
+		return err
+	}
+	return manager.persist(data, revision)
+}
+
+// encodeLocked serialises every session and stamps it with the next revision. The
+// caller must hold the store lock; no I/O happens here.
+func (manager *Manager) encodeLocked() ([]byte, uint64, error) {
 	sessions := make([]CoderSession, 0, len(manager.sessions))
 	for _, session := range manager.sessions {
 		sessions = append(sessions, session)
@@ -227,229 +297,25 @@ func (manager *Manager) saveLocked() error {
 	sort.Slice(sessions, func(i, j int) bool { return sessions[i].StartedAt.After(sessions[j].StartedAt) })
 	data, err := json.Marshal(sessions)
 	if err != nil {
+		return nil, 0, err
+	}
+	manager.revision++
+	return data, manager.revision, nil
+}
+
+// persist writes an encoded snapshot without the store lock, ordered by revision so
+// a snapshot that arrives late cannot overwrite a newer one.
+func (manager *Manager) persist(data []byte, revision uint64) error {
+	manager.persistMu.Lock()
+	defer manager.persistMu.Unlock()
+	if revision <= manager.persistedRevision {
+		return nil
+	}
+	if err := security.WriteSealedFile(manager.filePath, data); err != nil {
 		return err
 	}
-	return security.WriteSealedFile(manager.filePath, data)
-}
-
-func eventsFromRun(sessionID string, run agent.AgentRun) []CoderEvent {
-	result := make([]CoderEvent, 0, len(run.Trace))
-	steps := make(map[string]agent.RunStep, len(run.Steps))
-	for _, step := range run.Steps {
-		steps[step.ID] = step
-	}
-	for _, trace := range run.Trace {
-		step := steps[trace.StepID]
-		eventType := eventTypeForTrace(trace.Event, step.ToolName)
-		status := eventStatusForTrace(trace.Event)
-		if step.ID != "" {
-			switch step.Status {
-			case agent.StepVerified:
-				status = EventSuccess
-			case agent.StepFailed:
-				status = EventFailed
-			case agent.StepRunning:
-				status = EventRunning
-			case agent.StepWaitingApproval:
-				status = EventQueued
-			case agent.StepPending:
-				status = EventQueued
-			}
-		}
-		if trace.Event == "model_turn" {
-			for index := len(result) - 1; index >= 0; index-- {
-				if result[index].Type == "ANALYSIS" && result[index].Status == EventRunning {
-					result[index].Status = EventSuccess
-					break
-				}
-			}
-		}
-		event := CoderEvent{ID: fmt.Sprintf("%s-event-%d", sessionID, trace.Sequence), SessionID: sessionID, Timestamp: trace.Timestamp, Type: eventType, Status: status, Title: eventTitle(trace.Event, step), Summary: redactSecrets(trace.Detail)}
-		if step.ToolName == "fs_read_file" || step.ToolName == "fs_write_file" || step.ToolName == "fs_replace_file_content" {
-			event.Path = extractJSONText(step.ToolArgs, "path")
-		}
-		if step.ToolName == "sys_exec_cmd" {
-			event.Command = redactedCommand(step.ToolArgs)
-		}
-		if !step.StartedAt.IsZero() && !step.FinishedAt.IsZero() {
-			event.DurationMS = step.FinishedAt.Sub(step.StartedAt).Milliseconds()
-		}
-		result = append(result, event)
-	}
-	return result
-}
-
-func validationsFromRun(run agent.AgentRun) []CoderValidationResult {
-	result := []CoderValidationResult{}
-	for _, step := range run.Steps {
-		if step.ToolName != "sys_exec_cmd" {
-			continue
-		}
-		command := redactedCommand(step.ToolArgs)
-		lower := strings.ToLower(command)
-		name := "Command"
-		if strings.Contains(lower, "test") {
-			name = "Tests"
-		} else if strings.Contains(lower, "lint") || strings.Contains(lower, "vet") {
-			name = "Lint"
-		} else if strings.Contains(lower, "build") {
-			name = "Build"
-		} else {
-			continue
-		}
-		status := "QUEUED"
-		failed, passed := 0, 0
-		if step.Status == agent.StepVerified {
-			status, passed = "PASS", 1
-		} else if step.Status == agent.StepFailed {
-			status, failed = "FAIL", 1
-		} else if step.Status == agent.StepRunning {
-			status = "RUNNING"
-		}
-		duration := int64(0)
-		if !step.StartedAt.IsZero() && !step.FinishedAt.IsZero() {
-			duration = step.FinishedAt.Sub(step.StartedAt).Milliseconds()
-		}
-		result = append(result, CoderValidationResult{ID: step.ID, Name: name, Command: command, Status: status, Passed: passed, Failed: failed, DurationMS: duration, Output: redactSecrets(clamp(firstNonEmpty(step.Result, step.Error), 2000))})
-	}
-	return result
-}
-
-func statsForSession(session CoderSession, run agent.AgentRun) CoderStats {
-	stats := CoderStats{FilesChanged: len(session.ChangedFiles), DurationMS: session.DurationMS}
-	for _, file := range session.ChangedFiles {
-		stats.LinesAdded += file.Additions
-		stats.LinesDeleted += file.Deletions
-		switch file.Status {
-		case "ADDED":
-			stats.FilesAdded++
-		case "DELETED":
-			stats.FilesDeleted++
-		default:
-			stats.FilesModified++
-		}
-	}
-	for _, step := range run.Steps {
-		if step.ToolName == "sys_exec_cmd" {
-			stats.CommandsRun++
-		}
-	}
-	for _, validation := range session.ValidationResults {
-		stats.TestsPassed += validation.Passed
-		stats.TestsFailed += validation.Failed
-	}
-	return stats
-}
-
-func mapRunStatus(run agent.AgentRun) SessionStatus {
-	switch run.Status {
-	case agent.RunQueued:
-		return StatusPlanning
-	case agent.RunRunning:
-		if run.AgentTurn == 0 {
-			return StatusPlanning
-		}
-		return StatusRunning
-	case agent.RunWaitingApproval, agent.RunPaused:
-		return StatusWaitingApproval
-	case agent.RunCompleted:
-		return StatusCompleted
-	case agent.RunCancelled:
-		return StatusCancelled
-	case agent.RunFailed:
-		return StatusFailed
-	default:
-		return StatusCreated
-	}
-}
-
-func eventTypeForTrace(event, tool string) string {
-	switch tool {
-	case "fs_read_file", "fs_list_dir":
-		return "READ_FILE"
-	case "fs_write_file":
-		return "CREATE_FILE"
-	case "fs_replace_file_content":
-		return "EDIT_FILE"
-	case "sys_exec_cmd":
-		return "COMMAND"
-	}
-	switch {
-	case event == "model_started":
-		return "ANALYSIS"
-	case event == "model_turn":
-		return "DECISION"
-	case strings.Contains(event, "approval"):
-		return "APPROVAL"
-	case strings.Contains(event, "failed"), strings.Contains(event, "error"):
-		return "ERROR"
-	case event == "completed":
-		return "FINAL"
-	case event == "created", strings.Contains(event, "planned"):
-		return "PLAN"
-	case strings.Contains(event, "verified"):
-		return "CHECKPOINT"
-	default:
-		return "SEARCH"
-	}
-}
-
-func eventStatusForTrace(event string) EventStatus {
-	switch {
-	case strings.Contains(event, "failed"), strings.Contains(event, "error"):
-		return EventFailed
-	case strings.Contains(event, "cancel"):
-		return EventCancelled
-	case strings.Contains(event, "started"), strings.Contains(event, "running"):
-		return EventRunning
-	case strings.Contains(event, "planned"), strings.Contains(event, "created"):
-		return EventQueued
-	default:
-		return EventSuccess
-	}
-}
-
-func eventTitle(event string, step agent.RunStep) string {
-	if step.Title != "" {
-		return step.Title
-	}
-	return strings.ReplaceAll(strings.Title(strings.ReplaceAll(event, "_", " ")), "  ", " ") //nolint:staticcheck -- stable presentation only.
-}
-
-func redactedCommand(raw json.RawMessage) string {
-	var input struct {
-		Command string   `json:"command"`
-		Args    []string `json:"args"`
-	}
-	if json.Unmarshal(raw, &input) != nil {
-		return ""
-	}
-	return redactSecrets(strings.Join(append([]string{input.Command}, input.Args...), " "))
-}
-
-func extractJSONText(raw json.RawMessage, key string) string {
-	var input map[string]interface{}
-	if json.Unmarshal(raw, &input) != nil {
-		return ""
-	}
-	value, _ := input[key].(string)
-	return value
-}
-
-func redactSecrets(value string) string {
-	patterns := []string{"authorization:", "api_key", "apikey", "password", "private key", "token="}
-	lower := strings.ToLower(value)
-	for _, pattern := range patterns {
-		if index := strings.Index(lower, pattern); index >= 0 {
-			end := strings.IndexAny(value[index:], " \r\n\t")
-			if end < 0 {
-				end = len(value) - index
-			}
-			value = value[:index] + "[REDACTED]" + value[index+end:]
-			lower = strings.ToLower(value)
-		}
-	}
-	return clamp(value, 3000)
+	manager.persistedRevision = revision
+	return nil
 }
 
 func terminalStatus(status SessionStatus) bool {
@@ -502,15 +368,6 @@ func clamp(value string, maximum int) string {
 		return string([]rune(value)[:maximum]) + "…"
 	}
 	return value
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func max64(left, right int64) int64 {

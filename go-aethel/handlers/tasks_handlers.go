@@ -60,6 +60,10 @@ func handleKernelTasks(w http.ResponseWriter, r *http.Request) {
 			RequiredCapabilities []string `json:"required_capabilities"`
 			NotifyPopup          bool     `json:"notify_popup"`
 			RiskLevel            string   `json:"risk_level"`
+			ModelID              string   `json:"model_id"`
+			ReasoningEffort      string   `json:"reasoning_effort"`
+			LimitSteps           int      `json:"limit_steps"`
+			LimitToolCalls       int      `json:"limit_tool_calls"`
 		}
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 		decoder.DisallowUnknownFields()
@@ -86,6 +90,23 @@ func handleKernelTasks(w http.ResponseWriter, r *http.Request) {
 		if riskLevel == "" {
 			riskLevel = "Moderate"
 		}
+		// The operator picks any model from the registry. An empty selection is
+		// legal: the runtime then resolves the least-cost configured model, so a
+		// task never depends on one vendor.
+		modelID := strings.TrimSpace(req.ModelID)
+		if modelID != "" && state != nil && state.providers != nil {
+			if _, registered := state.providers.Resolve(modelID); !registered {
+				http.Error(w, "Selected model is not registered", http.StatusBadRequest)
+				return
+			}
+		}
+		limitSteps, limitToolCalls := req.LimitSteps, req.LimitToolCalls
+		if limitSteps <= 0 {
+			limitSteps = 5
+		}
+		if limitToolCalls <= 0 {
+			limitToolCalls = 10
+		}
 
 		task := agent.TaskItem{
 			ID:                   id,
@@ -100,8 +121,10 @@ func handleKernelTasks(w http.ResponseWriter, r *http.Request) {
 			RequiredCapabilities: req.RequiredCapabilities,
 			NotifyPopup:          req.NotifyPopup,
 			RiskLevel:            riskLevel,
-			LimitSteps:           5,
-			LimitToolCalls:       10,
+			ModelID:              modelID,
+			ReasoningEffort:      strings.ToLower(strings.TrimSpace(req.ReasoningEffort)),
+			LimitSteps:           limitSteps,
+			LimitToolCalls:       limitToolCalls,
 		}
 
 		err := state.tasks.Add(task)

@@ -158,3 +158,17 @@ func (s *appState) GetClaudeKey() string {
 	}
 	return ""
 }
+
+// auditLogger returns the application audit logger, or nil when the runtime was never
+// wired with one.
+//
+// The logger is optional state. Three call sites dereferenced it directly, and the one on
+// the approval path panicked: an operator who approved a gated tool got a 500 and no tool
+// result, because the audit write happened before the tool ran. Optional runtime state has
+// to fail closed at the call site, not in the middle of an approved action.
+func auditLogger() *security.AuditLogger {
+	if state == nil {
+		return nil
+	}
+	return state.audit
+}

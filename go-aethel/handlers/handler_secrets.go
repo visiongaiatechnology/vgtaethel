@@ -1,8 +1,8 @@
 package handlers
 
 import (
-	"go-aethel/security"
 	"encoding/json"
+	"go-aethel/security"
 	"net/http"
 )
 

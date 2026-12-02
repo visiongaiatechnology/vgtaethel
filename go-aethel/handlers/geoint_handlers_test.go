@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,7 +11,7 @@ import (
 )
 
 func TestGeoIntHandlers(t *testing.T) {
-	service := geoint.NewGeoIntService("./vgt_workspace/geoint_test", "")
+	service := geoint.NewGeoIntService(t.TempDir(), "")
 	InitGeoInt(service)
 
 	// Seed some test entities
@@ -64,7 +66,7 @@ func TestGeoIntHandlers(t *testing.T) {
 }
 
 func TestHandleGeoIntEntitiesSupportsETagAndRejectsPartialSpatialQueries(t *testing.T) {
-	service := geoint.NewGeoIntService("./vgt_workspace/geoint_test", "")
+	service := geoint.NewGeoIntService(t.TempDir(), "")
 	InitGeoInt(service)
 	service.Bus().Upsert(geoint.GeoEntity{ID: "etag-entity", Type: geoint.TypeAircraft})
 
@@ -85,5 +87,36 @@ func TestHandleGeoIntEntitiesSupportsETagAndRejectsPartialSpatialQueries(t *test
 	HandleGeoIntEntities(invalid, httptest.NewRequest(http.MethodGet, "/v1/geoint/entities?lat=20", nil))
 	if invalid.Code != http.StatusBadRequest {
 		t.Fatalf("partial spatial query must be rejected, got %d", invalid.Code)
+	}
+}
+
+func TestHandleGeoIntEntitiesBalancesTypesUnderLimit(t *testing.T) {
+	service := geoint.NewGeoIntService(t.TempDir(), "")
+	InitGeoInt(service)
+	for i := 0; i < 60; i++ {
+		service.Bus().Upsert(geoint.GeoEntity{ID: fmt.Sprintf("air:%03d", i), Type: geoint.TypeAircraft, Label: "AIR"})
+	}
+	for i := 0; i < 15; i++ {
+		service.Bus().Upsert(geoint.GeoEntity{ID: fmt.Sprintf("sat:%03d", i), Type: geoint.TypeSatellite, Label: "ISS", Classification: "SPACE_STATION"})
+		service.Bus().Upsert(geoint.GeoEntity{ID: fmt.Sprintf("vessel:%03d", i), Type: geoint.TypeVessel, Label: "SHIP"})
+	}
+
+	rec := httptest.NewRecorder()
+	HandleGeoIntEntities(rec, httptest.NewRequest(http.MethodGet, "/v1/geoint/entities?limit=30", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d", rec.Code)
+	}
+	var payload struct {
+		Entities []geoint.GeoEntity `json:"entities"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[geoint.GeoEntityType]int{}
+	for _, e := range payload.Entities {
+		counts[e.Type]++
+	}
+	if counts[geoint.TypeSatellite] == 0 || counts[geoint.TypeVessel] == 0 || counts[geoint.TypeAircraft] == 0 {
+		t.Fatalf("type starvation detected under limit=30: %+v", counts)
 	}
 }

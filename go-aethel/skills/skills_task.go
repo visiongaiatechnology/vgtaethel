@@ -1,15 +1,14 @@
 package skills
 
 import (
-	"sync"
-	"go-aethel/security"
 	"encoding/json"
 	"fmt"
+	"go-aethel/security"
+	"sync"
 )
 
 var CurrentChecklist []map[string]interface{}
 var CurrentChecklistMu sync.RWMutex
-
 
 // --- 3c. SKILL: SET CHECKLIST ---
 

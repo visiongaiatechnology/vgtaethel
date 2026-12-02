@@ -117,7 +117,7 @@ func (s *CodeCartographySkill) Execute(args json.RawMessage) (string, error) {
 	if err := os.WriteFile(safeOutput, []byte(report), 0600); err != nil {
 		return "", err
 	}
-	state.RecordFileChange(safeOutput, len(strings.Split(report, "\n")), 0)
+	recordFileChange(safeOutput, len(strings.Split(report, "\n")), 0)
 	security.LogKernelActivity("CODE_CARTOGRAPHY", root, "SUCCESS")
 	return fmt.Sprintf("Codekartografie erstellt: %s. Analysierte Dateien: %d, ausgelassen: %d. Snapshot: %s", safeOutput, len(files), skipped, snapshotID), nil
 }

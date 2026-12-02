@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"go-aethel/agent"
 	"go-aethel/intelligence"
 	"go-aethel/security"
 )
@@ -138,7 +139,9 @@ func handleAlertAIEvaluation(w http.ResponseWriter, r *http.Request, alertID str
 	}
 	request.ModelID = strings.TrimSpace(request.ModelID)
 	if request.ModelID == "" {
-		request.ModelID = "openai/gpt-oss-120b"
+		// No vendor assumption: resolve against the providers the operator
+		// actually configured.
+		request.ModelID = agent.ResolveRuntimeModel("", false, false)
 	}
 	request.Language = strings.ToLower(strings.TrimSpace(request.Language))
 	languageNames := map[string]string{"de": "Deutsch", "en": "English", "ru": "Русский", "es": "Español"}

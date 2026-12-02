@@ -215,17 +215,17 @@ func TestSphereToolSchemaRetainsGlobalWatchControls(t *testing.T) {
 }
 
 func TestPromoteCodeCartographyFallbackAcceptsOnlyExplicitCartographyJSON(t *testing.T) {
-	result := agentInferenceResult{Text: "{\"path\": \"C:\\Users\\Masterboard\\Project\", \"max_files\": 100, \"output_path\": \"code_cartography.md\"}\n\n{\"path\": \"code_cartography.md\", \"content\": \"must not be promoted\"}\n\n{\"path\": \"C:\\Users\\Masterboard\\Project\", \"output_path\": \"code_cartography.md\", \"recursive\": true}"}
+	result := agentInferenceResult{Text: "{\"path\": \"C:\\Projects\\sample-app\", \"max_files\": 100, \"output_path\": \"code_cartography.md\"}\n\n{\"path\": \"code_cartography.md\", \"content\": \"must not be promoted\"}\n\n{\"path\": \"C:\\Projects\\sample-app\", \"output_path\": \"code_cartography.md\", \"recursive\": true}"}
 	promoteCodeCartographyFallback(&result, "Erstelle eine Code Kartografie für diesen Ordner")
 	if len(result.ToolCalls) != 1 || result.ToolCalls[0].Name != "code_cartography" || result.Text != "" {
 		t.Fatalf("cartography fallback did not promote the dedicated call: %+v", result)
 	}
 	var args skills.CodeCartographyArgs
-	if err := json.Unmarshal(result.ToolCalls[0].Arguments, &args); err != nil || args.Path != `C:\Users\Masterboard\Project` || args.MaxFiles != 100 {
+	if err := json.Unmarshal(result.ToolCalls[0].Arguments, &args); err != nil || args.Path != `C:\Projects\sample-app` || args.MaxFiles != 100 {
 		t.Fatalf("cartography fallback arguments invalid: %+v err=%v", args, err)
 	}
 
-	nonCartography := agentInferenceResult{Text: `{"path":"C:\Users\Masterboard\Project"}`}
+	nonCartography := agentInferenceResult{Text: `{"path":"C:\Projects\sample-app"}`}
 	promoteCodeCartographyFallback(&nonCartography, "Schau dir den Ordner an")
 	if len(nonCartography.ToolCalls) != 0 {
 		t.Fatal("fallback promoted unrelated assistant JSON")

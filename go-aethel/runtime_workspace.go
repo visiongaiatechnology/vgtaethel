@@ -52,6 +52,7 @@ func prepareRuntimeDirectory(executablePath, dataRoot string) (string, error) {
 		return "", fmt.Errorf("resolve data root: %w", err)
 	}
 	runtimeDir := filepath.Join(absoluteDataRoot, runtimeVendorDirectory, runtimeAppDirectory)
+	// #nosec G703 -- runtimeDir is absoluteDataRoot/fixed vendor/app constants, not user input.
 	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
 		return "", fmt.Errorf("create runtime directory: %w", err)
 	}
@@ -69,6 +70,7 @@ func prepareRuntimeDirectory(executablePath, dataRoot string) (string, error) {
 // migrateLegacyWorkspace is copy-only. The source remains available for
 // recovery until the operator removes it explicitly.
 func migrateLegacyWorkspace(source, destination, runtimeDir string) error {
+	// #nosec G703 -- source is executableDir + fixed workspace name; startup migration path.
 	sourceInfo, err := os.Stat(source)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -80,6 +82,7 @@ func migrateLegacyWorkspace(source, destination, runtimeDir string) error {
 		return errors.New("legacy workspace is not a directory")
 	}
 
+	// #nosec G703 -- destination is the fixed persistent runtime workspace path.
 	destinationInfo, err := os.Stat(destination)
 	if err == nil {
 		if !destinationInfo.IsDir() {
@@ -91,16 +94,19 @@ func migrateLegacyWorkspace(source, destination, runtimeDir string) error {
 		return fmt.Errorf("inspect persistent workspace: %w", err)
 	}
 
+	// #nosec G703 -- staging root is created inside the fixed runtimeDir.
 	stagingRoot, err := os.MkdirTemp(runtimeDir, ".workspace-migration-")
 	if err != nil {
 		return fmt.Errorf("create migration staging directory: %w", err)
 	}
+	// #nosec G703 -- stagingRoot is the temp dir created directly above.
 	defer func() { _ = os.RemoveAll(stagingRoot) }()
 
 	stagedWorkspace := filepath.Join(stagingRoot, runtimeWorkspaceName)
 	if err := copyWorkspaceDirectory(source, stagedWorkspace); err != nil {
 		return fmt.Errorf("copy legacy workspace: %w", err)
 	}
+	// #nosec G703 -- both paths are confined to runtimeDir from copyWorkspaceDirectory.
 	if err := os.Rename(stagedWorkspace, destination); err != nil {
 		return fmt.Errorf("activate persistent workspace: %w", err)
 	}
@@ -121,6 +127,7 @@ func copyWorkspaceDirectory(source, destination string) error {
 			return err
 		}
 		targetPath := filepath.Join(destination, relativePath)
+		// #nosec G703 -- targetPath is destination + relative path from jailed WalkDir.
 		if entry.IsDir() {
 			return os.MkdirAll(targetPath, 0o700)
 		}
@@ -138,7 +145,7 @@ func copyWorkspaceFile(source, destination string) (copyErr error) {
 	}
 	defer func() { copyErr = errors.Join(copyErr, input.Close()) }()
 
-	output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G703 -- destination is stagingRoot/relative from the jailed, symlink-rejecting WalkDir.
 	if err != nil {
 		return err
 	}

@@ -9,7 +9,6 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -91,92 +90,10 @@ func (a *App) startup(ctx context.Context) {
 	releaseService := system.NewReleaseService("./vgt_workspace/release")
 	registry := skills.NewSkillRegistry()
 	providers := provider.NewProviderRegistry()
-	registry.Register(&skills.ExecuteCommandSkill{})
-	registry.Register(&skills.ReadFileSkill{})
-	registry.Register(&skills.WriteFileSkill{})
-	registry.Register(&skills.ReplaceFileContentSkill{})
-	registry.Register(&system.RestoreSnapshotSkill{Store: system.DefaultFileSnapshots})
-	registry.Register(&skills.SetChecklistSkill{})
-	registry.Register(&skills.UpdateChecklistSkill{})
-	registry.Register(&skills.MemorySaveSkill{Store: memoryStore})
-	registry.Register(&skills.MemoryRecallSkill{Store: memoryStore})
-	registry.Register(&skills.PersonalMemorySaveSkill{Store: personalStore})
-	registry.Register(&skills.PersonalMemoryRecallSkill{Store: personalStore})
-	registry.Register(&skills.WebBrowserSkill{})
-	registry.Register(&skills.WeatherSkill{})
-	registry.Register(&skills.PersonalOperationsSkill{Store: personalStore, Inbox: operationsStore})
-	registry.Register(&skills.MarketSkill{})
-	registry.Register(&skills.SphereWriteDocumentSkill{})
-	registry.Register(&skills.SphereProposeDocumentChangeSkill{})
-	registry.Register(&skills.SphereManageTripSkill{})
-	registry.Register(&skills.SphereManagePlanSkill{})
-	registry.Register(&skills.SphereResearchCaptureSkill{})
-	registry.Register(&skills.SphereSendToSkill{})
-	registry.Register(&skills.MediaControlSkill{})
-	registry.Register(&skills.YouTubeControlSkill{})
-	registry.Register(&skills.VisionContextSkill{})
-	registry.Register(&skills.GUIControlSkill{})
-	registry.Register(&skills.GUIWindowControlSkill{})
-	registry.Register(&skills.ListDirSkill{})
-	registry.Register(&skills.MountFolderSkill{})
-	registry.Register(&skills.CodeCartographySkill{})
-	registry.Register(&skills.ExternalAgentHandoffSkill{})
-	registry.Register(&skills.IntelligenceStatusSkill{})
-	registry.Register(&skills.GlobalWatchNexusContextSkill{})
-	registry.Register(&skills.GlobalWatchNaturalHazardsContextSkill{})
-	registry.Register(&skills.GlobalWatchScheduleBriefingSkill{})
-	registry.Register(&skills.IntelligenceProposeObservationSkill{})
-	registry.Register(&skills.IntelligenceAddEntitySkill{})
-	registry.Register(&skills.IntelligenceLinkEntitiesSkill{})
-	registry.Register(&skills.IntelligenceCollectSkill{})
-	registry.Register(&skills.IntelligenceCreateCaseSkill{})
-	registry.Register(&skills.OSINTAddCustomFeedSkill{})
-	registry.Register(&skills.OSINTSetBriefingPromptSkill{})
-	registry.Register(&skills.IntelligenceRequestReIDSkill{})
-	registry.Register(&skills.GlobalWatchFocusSkill{})
-	registry.Register(&skills.GlobalWatchObserveSkill{})
-	registry.Register(&skills.GlobalWatchToggleLayerSkill{})
-	registry.Register(&skills.NavigateUISkill{})
-	registry.Register(&skills.GlobalWatchFocusRegionSkill{})
-	registry.Register(&skills.GlobalWatchTimeWindowSkill{})
-	registry.Register(&skills.GlobalWatchOpenReportSkill{})
-	registry.Register(&skills.IntelligenceRegionStatusSkill{})
-	registry.Register(&skills.IntelligenceExplainScoreSkill{})
-	registry.Register(&skills.IntelligenceRegionCompareSkill{})
-	registry.Register(&skills.IntelligenceGenerateBriefSkill{})
-	registry.Register(&skills.IntelligenceSourceHealthSkill{})
-	registry.Register(&skills.IntelligenceGlobalStatusSkill{})
-	registry.Register(&skills.IntelligenceRecentChangesSkill{})
-	registry.Register(&skills.OSINTCaseCreateSkill{})
-	registry.Register(&skills.IntelligenceCreateWatchlistSkill{})
-	registry.Register(&skills.IntelligenceMarketSummarySkill{})
-	registry.Register(&skills.IntelligenceInfrastructureSummarySkill{})
-	registry.Register(&skills.IntelligenceConflictSummarySkill{})
-	registry.Register(&skills.IntelligenceCyberSummarySkill{})
-	registry.Register(&skills.IntelligenceCreateAlertRuleSkill{})
-	registry.Register(&skills.IntelligenceSyncPersonalSkill{})
-	registry.Register(&skills.IntelligencePersonalImpactSkill{})
-	registry.Register(&skills.OSINTEvidenceCaptureSkill{})
-	registry.Register(&skills.OSINTEntityProposeSkill{})
-	registry.Register(&skills.OSINTRelationProposeSkill{})
-	registry.Register(&skills.OSINTTimelineGenerateSkill{})
-	registry.Register(&skills.OSINTReportGenerateSkill{})
-	registry.Register(&skills.IntelligenceApproveReIDSkill{})
-	registry.Register(&skills.IntelligenceIdentityStatusSkill{})
-	registry.Register(&skills.IntelligenceSetAssessmentStatusSkill{})
-	registry.Register(&skills.IntelligenceConnectorFetchSkill{})
-	registry.Register(&skills.MailListMessagesSkill{})
-	registry.Register(&skills.MailSendMessageSkill{})
-	registry.Register(&skills.MailReadMessageSkill{})
-	registry.Register(&skills.MailManageSkill{})
-	registry.Register(&skills.GeoContactsNearestSkill{})
-	registry.Register(&skills.GeoFocusSkill{})
-	registry.Register(&skills.GeoTrackSkill{})
-	registry.Register(&skills.GeoLayerEnableSkill{})
-	registry.Register(&skills.GeoCorrelateSkill{})
-	registry.Register(&skills.GeoCCTVLookupSkill{})
 
 	gKey, oKey, dsKey, gemKey, claudeKey, mDirs, mounts, permMode := loadConfig()
+	uiPrefs, localProviderCfg := loadExtendedConfig()
+	provider.ConfigureLocalEndpoints(localProviderCfg.OllamaBaseURL, localProviderCfg.LocalOpenAIBaseURL, localProviderCfg.LocalOpenAIAPIKey)
 
 	guard := security.NewSecurityGuard()
 	leases := security.NewLeaseManager("./vgt_workspace/active_leases.json")
@@ -217,6 +134,20 @@ func (a *App) startup(ctx context.Context) {
 		})
 	})
 	runEngine := agent.NewRunEngine("./vgt_workspace/agent_runs.json")
+	// Plan mode: the durable record of agent-proposed, operator-reviewed plans.
+	// The store loads once at startup; a load fault must not take the application
+	// down, because every plan operation then fails closed with an explicit error.
+	planStore := agent.NewPlanStore(agent.DefaultPlanStorePath())
+	if fault := planStore.Fault(); fault != nil {
+		log.Printf("[PLAN] Plan-Store nicht verfuegbar (fail closed): %v", fault)
+	}
+	// Tool-output spill files are convenience copies for the agent; keep the directory
+	// bounded at startup (age and count). The durable run state keeps the result.
+	if removed, pruneErr := agent.PruneToolOutputSpills(agent.ToolOutputSpillRoot(), agent.ToolOutputSpillMaxAge, agent.ToolOutputSpillMaxFiles); pruneErr != nil {
+		log.Printf("[AGENT] Spill-Bereinigung fehlgeschlagen: %v", pruneErr)
+	} else if removed > 0 {
+		log.Printf("[AGENT] %d alte Tool-Spill-Dateien bereinigt", removed)
+	}
 	coderManager := coder.NewManager("./vgt_workspace/coder_sessions.sealed")
 
 	// Intelligence + OSINT + GEOINT before InitState (skills/handlers need them)
@@ -226,6 +157,31 @@ func (a *App) startup(ctx context.Context) {
 	geointService.AttachShadow(shadowService)
 	geointService.Start(ctx)
 	a.geoint = geointService
+	// Sphere is initialised before the tool surface, not on the first HTTP
+	// request: the agent's Sphere tools need the same engines the UI reads.
+	// A failure is logged and not fatal — the tools then fail closed with an
+	// explicit "not available" message, and the HTTP path retries lazily.
+	if _, err := handlers.InitSphereServices(security.WorkspaceDir); err != nil {
+		log.Printf("[SPHERE] Workspace beim Start nicht verfuegbar: %v", err)
+	}
+	if err := handlers.StartSphereMaintenance(ctx); err != nil {
+		log.Printf("[MAINTENANCE] Start fehlgeschlagen: %v", err)
+	}
+	// The complete agent tool surface is composed in one testable place:
+	// kernel_skills.go. SHADOW becomes reachable from the chat agent with
+	// exactly the same boundaries as the SHADOW workspace, and scheduled
+	// background work uses the same read-only autonomous capability set as the
+	// operator UI.
+	registerKernelSkills(registry, kernelSkillDeps{
+		memoryStore:     memoryStore,
+		personalStore:   personalStore,
+		operationsStore: operationsStore,
+		shadowService:   shadowService,
+		taskEngine:      taskEngine,
+		sphereRuntime:   handlers.SphereEngines(),
+		planStore:       planStore,
+	})
+	skills.SetShadowAnalysisRunner(handlers.ShadowAnalyzeOnce)
 	sharedIntelBus := intelligence.NewEventBus()
 	intelligence.SharedIntelStore = intelligence.NewStore("./vgt_workspace/intel_shared.json", sharedIntelBus)
 	geointService.AttachIntelligence(intelligence.SharedIntelStore)
@@ -242,7 +198,9 @@ func (a *App) startup(ctx context.Context) {
 			SystemPrompt string            `json:"system_prompt"`
 			Temperature  float64           `json:"temperature"`
 		}{
-			ModelID:      "openai/gpt-oss-120b",
+			// The background evaluator must never depend on one vendor: it runs
+			// with whatever model the operator configured.
+			ModelID:      agent.ResolveRuntimeModel("", false, false),
 			Messages:     []json.RawMessage{rawMsg},
 			SystemPrompt: systemPrompt,
 			Temperature:  0.2,
@@ -297,7 +255,8 @@ func (a *App) startup(ctx context.Context) {
 
 	state = &AppState{
 		apiKey: gKey, openaiAPIKey: oKey, deepseekAPIKey: dsKey, geminiAPIKey: gemKey, claudeAPIKey: claudeKey,
-		mountedDirs: mDirs, mounts: mounts,
+		ollamaBaseURL: localProviderCfg.OllamaBaseURL, localOpenAIBaseURL: localProviderCfg.LocalOpenAIBaseURL, localOpenAIAPIKey: localProviderCfg.LocalOpenAIAPIKey,
+		preferences: uiPrefs, mountedDirs: mDirs, mounts: mounts,
 		guard: guard, leases: leases, audit: audit, policy: policy, approvals: approvals,
 		skills: registry, providers: providers, memory: memoryStore, voice: voiceRegistry, vault: vault,
 		tasks: taskEngine, runs: runEngine, personal: personalStore, release: releaseService,
@@ -310,11 +269,10 @@ func (a *App) startup(ctx context.Context) {
 		return root
 	})
 	skills.InitState(state.intelSources, state.personal, state.intelMonitor, state.intel, state.osint, state.GetMounts, state.AddMount, state.MountAllows, handlers.RecordFileChange)
-	agent.InitState(state.runs, state.policy, state.skills, state.providers, state.audit, state.GetAPIKey)
+	agent.InitState(state.runs, state.policy, state.skills, state.providers, state.audit, state.GetAPIKey, state)
 	osint.InitState(state.osint)
 	personal.InitState(state.personal, state.GetAPIKey, state.GetOpenAIKey, state.GetDeepSeekKey, state.GetGeminiKey, state.GetClaudeKey)
-	system.InitState(state.release)
-	voice.InitState(state.GetAPIKey, state.GetOpenAIKey)
+	voice.InitState(state.GetAPIKey)
 	handlers.InitState(
 		state.guard, state.leases, state.audit, state.policy, state.approvals,
 		state.skills, state.providers, state.memory, state.voice, state.vault,
@@ -324,7 +282,15 @@ func (a *App) startup(ctx context.Context) {
 		state.saveConfig, state.GetMountedDirs, state.GetMounts,
 	)
 	handlers.InitOperations(operationsStore)
+	handlers.InitWorkspacePreferences(state.GetPreferences, state.SavePreferences, state.GetLocalProviders, state.SaveLocalProviders)
+	// The operator plan-review API reads the same store the plan_propose skill
+	// writes; one instance, one location (AGENTS.md rule 5).
+	handlers.InitPlanMode(planStore)
 	handlers.InitCoderManager(coderManager)
+	handlers.InitCodeProjectHooks(
+		func(p string) error { return state.AddMount(p, security.MountWrite, 24*time.Hour) },
+		func(p string) { _ = state.RemoveMount(p, security.MountWrite) },
+	)
 	handlers.InitShadowService(shadowService)
 	handlers.InitGeoInt(geointService)
 	skills.SetGeoIntService(geointService)
@@ -358,12 +324,19 @@ func (a *App) startup(ctx context.Context) {
 	APIRouter.HandleFunc("/v1/release/check", handlers.HandleReleaseCheck)
 	APIRouter.HandleFunc("/v1/chat", handlers.HandleChat)
 	APIRouter.HandleFunc("/v1/chat/runs", handlers.HandleChatAgentRuns)
+	APIRouter.HandleFunc("/v1/code/workspace/project", handlers.HandleCodeWorkspaceProject)
 	APIRouter.HandleFunc("/v1/code/workspace/tree", handlers.HandleCodeWorkspaceTree)
 	APIRouter.HandleFunc("/v1/code/workspace/file", handlers.HandleCodeWorkspaceFile)
 	APIRouter.HandleFunc("/v1/coder/sessions", handlers.HandleCoderSessions)
 	APIRouter.HandleFunc("/v1/coder/sessions/", handlers.HandleCoderSessionPath)
 	APIRouter.HandleFunc("/v1/chat/checklist", handlers.HandleChecklist)
 	APIRouter.HandleFunc("/v1/tools/execute", handlers.HandleToolExecute)
+	// Plan-Mode-Review: operator endpoints for agent-proposed plans. They sit
+	// behind the same global server auth gate as every other /v1 path.
+	APIRouter.HandleFunc("/v1/agent/plans", handlers.HandleAgentPlans)
+	APIRouter.HandleFunc("/v1/agent/plan", handlers.HandleAgentPlan)
+	APIRouter.HandleFunc("/v1/agent/plan/approve", handlers.HandleAgentPlanApprove)
+	APIRouter.HandleFunc("/v1/agent/plan/reject", handlers.HandleAgentPlanReject)
 	APIRouter.HandleFunc("/browser/screenshot.png", handlers.HandleBrowserScreenshot)
 	APIRouter.HandleFunc("/v1/audio/speech", handlers.HandleAudioSpeech)
 	APIRouter.HandleFunc("/v1/audio/voices", handlers.HandleAudioVoices)
@@ -403,9 +376,19 @@ func (a *App) startup(ctx context.Context) {
 	APIRouter.HandleFunc("/v1/sphere/context", handlers.HandleSphereContext)
 	APIRouter.HandleFunc("/v1/sphere/send_to", handlers.HandleSphereSendTo)
 	APIRouter.HandleFunc("/v1/sphere/search", handlers.HandleSphereSearch)
+	APIRouter.HandleFunc("/v1/sphere/notes", handlers.HandleSphereNotes)
+	APIRouter.HandleFunc("/v1/sphere/relations", handlers.HandleSphereRelations)
+	APIRouter.HandleFunc("/v1/sphere/attachments", handlers.HandleSphereAttachments)
+	APIRouter.HandleFunc("/v1/sphere/dashboard", handlers.HandleSphereDashboard)
+	APIRouter.HandleFunc("/v1/sphere/dashboard/manifest", handlers.HandleSphereDashboardManifest)
+	APIRouter.HandleFunc("/v1/sphere/dashboard/layout", handlers.HandleSphereDashboardLayout)
+	APIRouter.HandleFunc("/v1/sphere/dashboard/stream", handlers.HandleSphereDashboardStream)
 	APIRouter.HandleFunc("/v1/sphere/trips", handlers.HandleSphereTrips)
 	APIRouter.HandleFunc("/v1/sphere/trips/impact", handlers.HandleSphereTripImpact)
 	APIRouter.HandleFunc("/v1/sphere/documents", handlers.HandleSphereDocuments)
+	APIRouter.HandleFunc("/v1/sphere/documents/export", handlers.HandleSphereDocumentExport)
+	APIRouter.HandleFunc("/v1/sphere/documents/versions", handlers.HandleSphereDocumentVersions)
+	APIRouter.HandleFunc("/v1/sphere/documents/restore_version", handlers.HandleSphereDocumentRestoreVersion)
 	APIRouter.HandleFunc("/v1/sphere/documents/propose_change", handlers.HandleSphereDocumentProposeChange)
 	APIRouter.HandleFunc("/v1/sphere/documents/apply_change", handlers.HandleSphereDocumentApplyChange)
 	APIRouter.HandleFunc("/v1/sphere/plans", handlers.HandleSpherePlans)
@@ -416,8 +399,14 @@ func (a *App) startup(ctx context.Context) {
 	APIRouter.HandleFunc("/v1/sphere/browser/tabs", handlers.HandleSphereBrowserTabs)
 	APIRouter.HandleFunc("/v1/sphere/browser/action", handlers.HandleSphereBrowserTabAction)
 	APIRouter.HandleFunc("/v1/sphere/browser/screenshot", handlers.HandleSphereBrowserScreenshot)
+	APIRouter.HandleFunc("/v1/sphere/browser/view", handlers.HandleSphereBrowserView)
+	APIRouter.HandleFunc("/v1/sphere/kernel", handlers.HandleSphereKernel)
+	APIRouter.HandleFunc("/v1/sphere/commands", handlers.HandleSphereCommands)
+	APIRouter.HandleFunc("/v1/sphere/events", handlers.HandleSphereEvents)
 	APIRouter.HandleFunc("/v1/secrets", handlers.HandleSecrets)
 	APIRouter.HandleFunc("/v1/settings", handlers.HandleSettings)
+	APIRouter.HandleFunc("/v1/settings/preferences", handlers.HandleSettingsPreferences)
+	APIRouter.HandleFunc("/v1/settings/local-providers", handlers.HandleLocalProviderSettings)
 	APIRouter.HandleFunc("/v1/settings/reset", handlers.HandleSettingsReset)
 	APIRouter.HandleFunc("/v1/settings/costs", handlers.HandleCosts)
 	APIRouter.HandleFunc("/v1/settings/personas", handlers.HandlePersonas)
@@ -434,11 +423,16 @@ func (a *App) startup(ctx context.Context) {
 	APIRouter.HandleFunc("/v1/osint/article", handlers.HandleOSINTArticleReader)
 	APIRouter.HandleFunc("/v1/osint/collectors", handlers.HandleOSINTCollectors)
 	APIRouter.HandleFunc("/v1/shadow/", handlers.HandleShadow)
+	// Additive read surface: structured filters, pagination, dossier provenance and
+	// the derived-state cache live in their own handler file and never touch the
+	// write/analysis routes above.
+	handlers.RegisterShadowQueryRoutes(APIRouter)
 	APIRouter.HandleFunc("/v1/mail/config", handlers.HandleMailConfig)
 	APIRouter.HandleFunc("/v1/mail/test", handlers.HandleMailTest)
 	APIRouter.HandleFunc("/v1/mail/folders", handlers.HandleMailFolders)
 	APIRouter.HandleFunc("/v1/mail/messages", handlers.HandleMailMessages)
 	APIRouter.HandleFunc("/v1/mail/message", handlers.HandleMailMessage)
+	APIRouter.HandleFunc("/v1/mail/attachments", handlers.HandleMailAttachments)
 	APIRouter.HandleFunc("/v1/mail/action", handlers.HandleMailAction)
 	APIRouter.HandleFunc("/v1/mail/policies", handlers.HandleMailPolicies)
 	APIRouter.HandleFunc("/v1/mail/calendar", handlers.HandleMailCalendar)
@@ -453,24 +447,27 @@ func (a *App) startup(ctx context.Context) {
 	APIRouter.HandleFunc("/v1/geoint/hazards", handlers.HandleGeoIntHazards)
 	APIRouter.HandleFunc("/v1/geoint/correlations", handlers.HandleGeoIntCorrelations)
 	APIRouter.HandleFunc("/v1/geoint/status", handlers.HandleGeoIntStatus)
+	APIRouter.HandleFunc("/v1/geoint/tiles/", handlers.HandleGeoIntTileProxy)
+	initMCPSubsystem(ctx, registry, APIRouter)
 
 	log.Println("✅ VGT AETHEL :: API-ROUTER BEREIT")
 
-	// SHADOW collection is bounded and rotates through the editable source
-	// catalog. AI analysis starts only when a complete 40–60 item batch exists.
-	go func() {
+	// SHADOW collection rotates bounded sources; AI analysis triggers at 40-60 pending items.
+	go security.ProtectBackgroundWorker("shadow.autonomy_loop", func() {
 		collect := func() {
-			if enabled, _ := shadowService.Autonomy(); !enabled {
-				return
-			}
-			if _, err := shadowService.Collect(ctx, 8); err != nil {
-				log.Printf("[SHADOW] collection: %v", err)
-			}
-			if shadowService.Status().PendingItems >= osint.ShadowBatchMin {
-				if err := handlers.RunShadowAutoAnalysis(); err != nil {
-					log.Printf("[SHADOW] analysis: %v", err)
+			security.ProtectBackgroundTask("shadow.autonomy_cycle", func() {
+				if enabled, _ := shadowService.Autonomy(); !enabled {
+					return
 				}
-			}
+				if _, err := shadowService.Collect(ctx, 8); err != nil {
+					log.Printf("[SHADOW] collection: %v", err)
+				}
+				if shadowService.Status().PendingItems >= osint.ShadowBatchMin {
+					if err := handlers.RunShadowAutoAnalysis(); err != nil {
+						log.Printf("[SHADOW] analysis: %v", err)
+					}
+				}
+			})
 		}
 		collect()
 		ticker := time.NewTicker(15 * time.Minute)
@@ -483,9 +480,7 @@ func (a *App) startup(ctx context.Context) {
 				collect()
 			}
 		}
-	}()
-
-	// DeepSeek cache warmup (asynchron, blockiert nicht den Startup)
+	})
 	if dsKey != "" {
 		agent.WarmupDeepSeekCache(dsKey)
 	}
@@ -501,124 +496,3 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	log.Println("🔴 VGT AETHEL :: USER CLOSED WINDOW - TERMINATING PROCESS")
 	return false
 }
-
-// shutdown is called at app termination
-func (a *App) shutdown(ctx context.Context) {
-	if a.operations != nil {
-		a.operations.Stop()
-	}
-	if a.geoint != nil {
-		a.geoint.Stop()
-	}
-	log.Println("🔴 VGT AETHEL :: SHUTDOWN")
-}
-
-// HideToTray hides the window (callable from frontend via Wails binding)
-func (a *App) HideToTray() {
-	platformHideWindow(a.ctx)
-}
-
-// ShowWindow brings AETHEL back from tray
-func (a *App) ShowWindow() {
-	platformShowWindow(a.ctx)
-}
-
-// SelectDirectory opens a native directory picker dialog and returns the selected path
-func (a *App) SelectDirectory() string {
-	dir, err := platformOpenDirectoryDialog(a.ctx, "Projektverzeichnis für Aethel freigeben")
-	if err != nil {
-		log.Printf("Failed to open directory dialog: %v", err)
-		return ""
-	}
-	return dir
-}
-
-// SelectCodeProject grants the explicitly selected project read/write access
-// for the current coding session. Aethel runtime data is never auto-selected.
-func (a *App) SelectCodeProject() map[string]string {
-	dir, err := platformOpenDirectoryDialog(a.ctx, "Projekt in VGT Code öffnen")
-	if err != nil {
-		log.Printf("VGT Code project dialog failed: %v", err)
-		return map[string]string{"status": "error", "message": "Projekt-Auswahl fehlgeschlagen."}
-	}
-	if strings.TrimSpace(dir) == "" {
-		return map[string]string{"status": "cancelled"}
-	}
-	if state == nil {
-		return map[string]string{"status": "error", "message": "Aethel Core ist noch nicht bereit."}
-	}
-	if err := state.AddMount(dir, security.MountWrite, 24*time.Hour); err != nil {
-		log.Printf("VGT Code project authorization failed: %v", err)
-		return map[string]string{"status": "error", "message": "Projekt konnte nicht freigegeben werden."}
-	}
-	if err := handlers.SetCodeWorkspaceRoot(dir); err != nil {
-		log.Printf("VGT Code project activation failed: %v", err)
-		return map[string]string{"status": "error", "message": "Projekt konnte nicht aktiviert werden."}
-	}
-	a.codeMu.Lock()
-	previous := a.codePath
-	a.codePath = dir
-	a.codeMu.Unlock()
-	if previous != "" && !strings.EqualFold(previous, dir) {
-		_ = state.RemoveMount(previous, security.MountWrite)
-	}
-	return map[string]string{"status": "success", "name": filepath.Base(dir), "path": dir}
-}
-
-func (a *App) CloseCodeProject() {
-	a.codeMu.Lock()
-	path := a.codePath
-	a.codePath = ""
-	a.codeMu.Unlock()
-	handlers.ClearCodeWorkspaceRoot()
-	if state != nil && path != "" {
-		_ = state.RemoveMount(path, security.MountWrite)
-	}
-}
-
-// GetVersion returns the current version string
-func (a *App) GetVersion() string {
-	return system.ProductVersion
-}
-
-// GetAvailableModels is the direct Wails fallback for the WebView model
-// registry. It returns only verified models belonging to configured providers;
-// live discovery can never block this path.
-func (a *App) GetAvailableModels() []map[string]interface{} {
-	if state == nil || state.providers == nil {
-		return []map[string]interface{}{}
-	}
-	models := state.providers.AvailableModels(state)
-	if localModels := provider.GetLocalOllamaModels(); len(localModels) > 0 {
-		models = append(models, localModels...)
-	}
-	return models
-}
-
-// isAPIPath returns true for paths that should be routed to Go handlers
-func isAPIPath(p string) bool {
-	return p == "/health" ||
-		strings.HasPrefix(p, "/v1/") ||
-		strings.HasPrefix(p, "/browser/")
-}
-
-// WindowMinimise minimises the Wails application window.
-func (a *App) WindowMinimise() {
-	platformWindowMinimise(a.ctx)
-}
-
-// WindowToggleMaximise toggles between maximised and restored window state.
-func (a *App) WindowToggleMaximise() {
-	platformWindowToggleMaximise(a.ctx)
-}
-
-// WindowClose gracefully shuts down the Wails application.
-func (a *App) WindowClose() {
-	platformWindowClose(a.ctx)
-}
-
-// WindowIsMaximised returns true if the application window is currently maximised.
-func (a *App) WindowIsMaximised() bool {
-	return platformWindowIsMaximised(a.ctx)
-}
-

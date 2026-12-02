@@ -10,9 +10,10 @@ import (
 )
 
 func TestEarthTextureFrontendReferencesAPI(t *testing.T) {
-	// Post-split: texture loader lives in osint/texture_atlas.js; entry re-exports from osint_watch.js
+	// Post-split: the earth texture loader lives in osint/texture_atlas_earth.js and the
+	// public entry osint/texture_atlas.js re-exports it for osint_watch.js consumers.
 	paths := []string{
-		filepath.Join("frontend", "modules", "osint", "texture_atlas.js"),
+		filepath.Join("frontend", "modules", "osint", "texture_atlas_earth.js"),
 		filepath.Join("frontend", "modules", "osint_watch.js"),
 	}
 	var combined strings.Builder

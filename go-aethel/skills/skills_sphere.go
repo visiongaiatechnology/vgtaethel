@@ -1,6 +1,11 @@
 // STATUS: DIAMANT VGT SUPREME
 // Module: go-aethel/skills/skills_sphere.go
-// Purpose: AI Agent Tool Definitions for Sphere 2.0 (Writer, Track Changes, Trips, Plans, Research, Send To)
+// Purpose: AI Agent Tool Definitions for the Sphere apps that are not the Writer —
+// Trip Planner, Master Planner, Research Desk and universal Send To.
+//
+// The Writer tools live in skills_sphere_document.go: they write the canonical
+// document engine and carry their own HTML allowlist, which is enough code to
+// keep this module inside the 500-line rule.
 
 package skills
 
@@ -9,132 +14,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
-	"os"
-	"path/filepath"
-	"strings"
 
 	"go-aethel/security"
 	"go-aethel/sphere"
-	"go-aethel/sphere/documents"
 	"go-aethel/sphere/planner"
 	"go-aethel/sphere/research"
 	"go-aethel/sphere/travel"
-
-	xhtml "golang.org/x/net/html"
 )
-
-// SphereWriteDocumentSkill is a provider-independent Writer contract.
-type SphereWriteDocumentSkill struct{}
-
-type sphereWriteDocumentArgs struct {
-	Content string `json:"content"`
-	Format  string `json:"format,omitempty"`
-}
-
-func (s *SphereWriteDocumentSkill) Name() string { return "sphere_write_document" }
-func (s *SphereWriteDocumentSkill) Description() string {
-	return "Ersetzt den sichtbaren Inhalt des AETHEL Writers. Nutze dies für Gedichte, Geschichten, Artikel und Dokumententwürfe in Sphere."
-}
-func (s *SphereWriteDocumentSkill) RiskLevel() security.RiskLevel { return security.RiskLow }
-func (s *SphereWriteDocumentSkill) Parameters() map[string]interface{} {
-	return map[string]interface{}{
-		"type": "object",
-		"properties": map[string]interface{}{
-			"content": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 500000},
-			"format":  map[string]interface{}{"type": "string", "enum": []string{"plain", "markdown", "html"}},
-		},
-		"required":             []string{"content"},
-		"additionalProperties": false,
-	}
-}
-
-func (s *SphereWriteDocumentSkill) Execute(args json.RawMessage) (string, error) {
-	var input sphereWriteDocumentArgs
-	decoder := json.NewDecoder(bytes.NewReader(args))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil {
-		return "", errors.New("ungültige Writer-Anfrage")
-	}
-	input.Content = strings.TrimSpace(input.Content)
-	if input.Content == "" || len([]rune(input.Content)) > 500000 {
-		return "", errors.New("Writer-Inhalt muss zwischen 1 und 500000 Zeichen enthalten")
-	}
-	format := strings.ToLower(strings.TrimSpace(input.Format))
-	if format == "" {
-		format = "html"
-	}
-	var document string
-	switch format {
-	case "plain", "markdown":
-		document = "<pre>" + html.EscapeString(input.Content) + "</pre>"
-	case "html":
-		document = sanitizeSphereHTML(input.Content)
-	default:
-		return "", errors.New("Writer-Format wird nicht unterstützt")
-	}
-	if strings.TrimSpace(document) == "" {
-		return "", errors.New("Writer-Sanitizer entfernte den vollständigen Inhalt")
-	}
-	if err := writeSphereDocumentAtomically(document); err != nil {
-		return "", err
-	}
-	security.LogKernelActivity("SPHERE_DOCUMENT_WRITE", "sphere_document.html", "SUCCESS")
-	return fmt.Sprintf("Writer-Dokument sichtbar aktualisiert (%d Zeichen, Format %s).", len([]rune(input.Content)), format), nil
-}
-
-// SphereProposeDocumentChangeSkill allows the AI to propose structured Track Changes diffs.
-type SphereProposeDocumentChangeSkill struct {
-	DocEngine *documents.Engine
-}
-
-type sphereProposeChangeArgs struct {
-	DocumentID      string `json:"document_id,omitempty"`
-	Explanation     string `json:"explanation"`
-	OriginalSnippet string `json:"original_snippet"`
-	ProposedSnippet string `json:"proposed_snippet"`
-}
-
-func (s *SphereProposeDocumentChangeSkill) Name() string { return "sphere_propose_document_change" }
-func (s *SphereProposeDocumentChangeSkill) Description() string {
-	return "Schlägt eine Änderung im Aethel Writer als Track-Changes-Diff vor. Der Operator kann diesen Vorschlag mit einem Klick annehmen oder ablehnen."
-}
-func (s *SphereProposeDocumentChangeSkill) RiskLevel() security.RiskLevel { return security.RiskLow }
-func (s *SphereProposeDocumentChangeSkill) Parameters() map[string]interface{} {
-	return map[string]interface{}{
-		"type": "object",
-		"properties": map[string]interface{}{
-			"document_id":      map[string]interface{}{"type": "string", "description": "Optionale ID des Ziel-Dokuments."},
-			"explanation":      map[string]interface{}{"type": "string", "description": "Begründung für die vorgeschlagene Änderung."},
-			"original_snippet": map[string]interface{}{"type": "string", "description": "Der zu ersetzende Textabschnitt."},
-			"proposed_snippet": map[string]interface{}{"type": "string", "description": "Der neue Textabschnitt."},
-		},
-		"required":             []string{"explanation", "original_snippet", "proposed_snippet"},
-		"additionalProperties": false,
-	}
-}
-
-func (s *SphereProposeDocumentChangeSkill) Execute(args json.RawMessage) (string, error) {
-	var input sphereProposeChangeArgs
-	decoder := json.NewDecoder(bytes.NewReader(args))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil {
-		return "", errors.New("ungültige Änderungsvorschlag-Anfrage")
-	}
-
-	docID := input.DocumentID
-	if docID == "" {
-		docID = "DOC-DEFAULT"
-	}
-	if s.DocEngine != nil {
-		diff, err := s.DocEngine.ProposeChange(docID, input.Explanation, input.OriginalSnippet, input.ProposedSnippet, "AETHEL // AI Core")
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Änderungsvorschlag registriert (Diff-ID: %s). Begründung: %s", diff.DiffID, input.Explanation), nil
-	}
-	return fmt.Sprintf("Änderungsvorschlag vorgemerkt: '%s' -> '%s' (%s)", input.OriginalSnippet, input.ProposedSnippet, input.Explanation), nil
-}
 
 // SphereManageTripSkill allows the AI to create or update persistent Trip objects.
 type SphereManageTripSkill struct {
@@ -191,15 +77,15 @@ func (s *SphereManageTripSkill) Execute(args json.RawMessage) (string, error) {
 		Notes:          input.Notes,
 	}
 
-	if s.TravelEngine != nil {
-		created, err := s.TravelEngine.CreateTrip(trip)
-		if err != nil {
-			return "", err
-		}
-		security.LogKernelActivity("SPHERE_TRIP_CREATED", created.ID, "SUCCESS")
-		return fmt.Sprintf("Reise '%s' (%s, %d Tage, Budget €%.2f) erfolgreich in Sphere Trip Planner angelegt.", created.Title, created.Destination, created.DurationDays, created.BudgetTotalEUR), nil
+	if s.TravelEngine == nil {
+		return "", errors.New("Sphere-Reise-Engine nicht verfügbar; die Reise wurde nicht gespeichert")
 	}
-	return fmt.Sprintf("Reise '%s' nach %s vorbereitet.", input.Title, input.Destination), nil
+	created, err := s.TravelEngine.CreateTrip(trip)
+	if err != nil {
+		return "", err
+	}
+	security.LogKernelActivity("SPHERE_TRIP_CREATED", created.ID, "SUCCESS")
+	return fmt.Sprintf("Reise '%s' (%s, %d Tage, Budget €%.2f) erfolgreich in Sphere Trip Planner angelegt.", created.Title, created.Destination, created.DurationDays, created.BudgetTotalEUR), nil
 }
 
 // SphereManagePlanSkill allows the AI to create or update plans with milestones.
@@ -255,14 +141,14 @@ func (s *SphereManagePlanSkill) Execute(args json.RawMessage) (string, error) {
 		})
 	}
 
-	if s.PlannerEngine != nil {
-		created, err := s.PlannerEngine.CreatePlan(plan)
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Plan '%s' mit %d Meilensteinen erfolgreich im Master Planner registriert.", created.Title, len(created.Milestones)), nil
+	if s.PlannerEngine == nil {
+		return "", errors.New("Sphere-Planer-Engine nicht verfügbar; der Plan wurde nicht gespeichert")
 	}
-	return fmt.Sprintf("Plan '%s' erstellt.", input.Title), nil
+	created, err := s.PlannerEngine.CreatePlan(plan)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Plan '%s' mit %d Meilensteinen erfolgreich im Master Planner registriert.", created.Title, len(created.Milestones)), nil
 }
 
 // SphereResearchCaptureSkill allows the AI to capture research snippets into the Research Desk.
@@ -310,14 +196,14 @@ func (s *SphereResearchCaptureSkill) Execute(args json.RawMessage) (string, erro
 		return "", errors.New("ungültige Recherche-Anfrage")
 	}
 
-	if s.ResearchEngine != nil {
-		item, err := s.ResearchEngine.AddClip(input.ProjectID, input.Title, input.SourceURL, input.SourceTitle, input.ExtractedText, input.KeyTakeaway, input.Provenance)
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Recherche-Element '%s' (ID: %s) erfolgreich im Research Desk gesichert.", item.Title, item.ID), nil
+	if s.ResearchEngine == nil {
+		return "", errors.New("Sphere-Research-Engine nicht verfügbar; das Recherche-Element wurde nicht gespeichert")
 	}
-	return fmt.Sprintf("Recherche-Element '%s' gesichert.", input.Title), nil
+	item, err := s.ResearchEngine.AddClip(input.ProjectID, input.Title, input.SourceURL, input.SourceTitle, input.ExtractedText, input.KeyTakeaway, input.Provenance)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Recherche-Element '%s' (ID: %s) erfolgreich im Research Desk gesichert.", item.Title, item.ID), nil
 }
 
 // SphereSendToSkill executes universal cross-app entity transfers.
@@ -326,11 +212,11 @@ type SphereSendToSkill struct {
 }
 
 type sphereSendToArgs struct {
-	SourceApp  string `json:"source_app"`
-	TargetApp  string `json:"target_app"`
-	Title      string `json:"title"`
-	Content    string `json:"content"`
-	ObjectID   string `json:"object_id,omitempty"`
+	SourceApp string `json:"source_app"`
+	TargetApp string `json:"target_app"`
+	Title     string `json:"title"`
+	Content   string `json:"content"`
+	ObjectID  string `json:"object_id,omitempty"`
 }
 
 func (s *SphereSendToSkill) Name() string { return "sphere_send_to" }
@@ -370,92 +256,12 @@ func (s *SphereSendToSkill) Execute(args json.RawMessage) (string, error) {
 		ObjectType: sphere.TypeDocument,
 	}
 
-	if s.Service != nil {
-		obj, err := s.Service.DispatchSendTo(payload)
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Erfolgreich von %s an %s übertragen (Objekt-ID: %s).", input.SourceApp, input.TargetApp, obj.ID), nil
+	if s.Service == nil {
+		return "", errors.New("Sphere-Service nicht verfügbar; das Objekt wurde nicht übertragen")
 	}
-	return fmt.Sprintf("Objekt '%s' von %s an %s gesendet.", input.Title, input.SourceApp, input.TargetApp), nil
-}
-
-var sphereAllowedTags = map[string]bool{
-	"h1": true, "h2": true, "h3": true, "p": true, "div": true,
-	"strong": true, "b": true, "em": true, "i": true, "u": true,
-	"ul": true, "ol": true, "li": true, "blockquote": true,
-	"pre": true, "code": true, "br": true, "hr": true,
-	"table": true, "thead": true, "tbody": true, "tr": true, "th": true, "td": true,
-}
-
-func sanitizeSphereHTML(raw string) string {
-	root, err := xhtml.Parse(strings.NewReader(raw))
+	obj, err := s.Service.DispatchSendTo(payload)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	var out strings.Builder
-	var walk func(*xhtml.Node)
-	walk = func(node *xhtml.Node) {
-		switch node.Type {
-		case xhtml.TextNode:
-			out.WriteString(html.EscapeString(node.Data))
-		case xhtml.ElementNode:
-			tag := strings.ToLower(node.Data)
-			if tag == "script" || tag == "style" || tag == "iframe" || tag == "object" || tag == "svg" || tag == "form" {
-				return
-			}
-			allowed := sphereAllowedTags[tag]
-			if allowed {
-				out.WriteByte('<')
-				out.WriteString(tag)
-				out.WriteByte('>')
-			}
-			for child := node.FirstChild; child != nil; child = child.NextSibling {
-				walk(child)
-			}
-			if allowed && tag != "br" && tag != "hr" {
-				out.WriteString("</")
-				out.WriteString(tag)
-				out.WriteByte('>')
-			}
-		default:
-			for child := node.FirstChild; child != nil; child = child.NextSibling {
-				walk(child)
-			}
-		}
-	}
-	walk(root)
-	return strings.TrimSpace(out.String())
-}
-
-func writeSphereDocumentAtomically(content string) error {
-	if err := os.MkdirAll(security.WorkspaceDir, 0700); err != nil {
-		return errors.New("Writer-Verzeichnis konnte nicht vorbereitet werden")
-	}
-	temp, err := os.CreateTemp(security.WorkspaceDir, ".sphere-document-*.tmp")
-	if err != nil {
-		return errors.New("temporäres Writer-Dokument konnte nicht erstellt werden")
-	}
-	tempPath := temp.Name()
-	defer os.Remove(tempPath)
-	if err := temp.Chmod(0600); err != nil {
-		temp.Close()
-		return errors.New("Writer-Dateirechte konnten nicht gesetzt werden")
-	}
-	if _, err := temp.WriteString(content); err != nil {
-		temp.Close()
-		return errors.New("Writer-Dokument konnte nicht geschrieben werden")
-	}
-	if err := temp.Sync(); err != nil {
-		temp.Close()
-		return errors.New("Writer-Dokument konnte nicht synchronisiert werden")
-	}
-	if err := temp.Close(); err != nil {
-		return errors.New("Writer-Dokument konnte nicht abgeschlossen werden")
-	}
-	target := filepath.Join(security.WorkspaceDir, "sphere_document.html")
-	if err := os.Rename(tempPath, target); err != nil {
-		return errors.New("Writer-Dokument konnte nicht atomar ersetzt werden")
-	}
-	return nil
+	return fmt.Sprintf("Erfolgreich von %s an %s übertragen (Objekt-ID: %s).", input.SourceApp, input.TargetApp, obj.ID), nil
 }

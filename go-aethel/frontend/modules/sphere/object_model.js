@@ -41,21 +41,6 @@ export function generateEntityID(prefix = 'OBJ') {
 }
 
 /**
- * Clean text for safe DOM node insertion (preventing XSS)
- * @param {string} raw
- * @returns {string}
- */
-export function escapeText(raw) {
-    if (!raw) return '';
-    return String(raw)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
-}
-
-/**
  * Build a Universal SendTo payload
  */
 export function createSendToPayload(sourceApp, targetApp, title, content, objectType = ObjectType.DOCUMENT, metadata = {}) {

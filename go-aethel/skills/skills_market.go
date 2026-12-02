@@ -145,10 +145,12 @@ func LookupMarketQuotes(ctx context.Context, requested []string) ([]MarketQuote,
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			cgQuotes := fetchCoinGeckoQuotes(ctx, geckoIDs, geckoMap)
-			quotesLock.Lock()
-			fetchedQuotes = append(fetchedQuotes, cgQuotes...)
-			quotesLock.Unlock()
+			security.ProtectBackgroundTask("market.coingecko", func() {
+				cgQuotes := fetchCoinGeckoQuotes(ctx, geckoIDs, geckoMap)
+				quotesLock.Lock()
+				fetchedQuotes = append(fetchedQuotes, cgQuotes...)
+				quotesLock.Unlock()
+			})
 		}()
 	}
 
@@ -158,12 +160,14 @@ func LookupMarketQuotes(ctx context.Context, requested []string) ([]MarketQuote,
 			wg.Add(1)
 			go func(instrument MarketInstrument) {
 				defer wg.Done()
-				quote, err := fetchYahooQuote(ctx, instrument)
-				if err == nil && quote.Price > 0 {
-					quotesLock.Lock()
-					fetchedQuotes = append(fetchedQuotes, quote)
-					quotesLock.Unlock()
-				}
+				security.ProtectBackgroundTask("market.yahoo."+instrument.Symbol, func() {
+					quote, err := fetchYahooQuote(ctx, instrument)
+					if err == nil && quote.Price > 0 {
+						quotesLock.Lock()
+						fetchedQuotes = append(fetchedQuotes, quote)
+						quotesLock.Unlock()
+					}
+				})
 			}(inst)
 		}
 	}
@@ -395,5 +399,3 @@ func (s *SphereMarketOverviewSkill) Execute(args json.RawMessage) (string, error
 	}
 	return string(encoded), nil
 }
-
-

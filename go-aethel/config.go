@@ -25,46 +25,59 @@ import (
 	"go-aethel/voice"
 )
 
-const configFile = "./vgt_workspace/aethel_config.json"
+func resolvedConfigFile() string {
+	if strings.TrimSpace(security.WorkspaceDir) != "" {
+		return filepath.Join(security.WorkspaceDir, "aethel_config.json")
+	}
+	return "./vgt_workspace/aethel_config.json"
+}
 
 type Config struct {
-	APIKey         string                `json:"api_key"`
-	OpenAIAPIKey   string                `json:"openai_api_key,omitempty"`
-	DeepSeekAPIKey string                `json:"deepseek_api_key,omitempty"`
-	GeminiAPIKey   string                `json:"gemini_api_key,omitempty"`
-	ClaudeAPIKey   string                `json:"claude_api_key,omitempty"`
-	MountedDirs    []string              `json:"mounted_dirs,omitempty"`
-	Mounts         []security.MountGrant `json:"mounts,omitempty"`
-	PermissionMode string                `json:"permission_mode,omitempty"`
+	APIKey             string                 `json:"api_key"`
+	OpenAIAPIKey       string                 `json:"openai_api_key,omitempty"`
+	DeepSeekAPIKey     string                 `json:"deepseek_api_key,omitempty"`
+	GeminiAPIKey       string                 `json:"gemini_api_key,omitempty"`
+	ClaudeAPIKey       string                 `json:"claude_api_key,omitempty"`
+	OllamaBaseURL      string                 `json:"ollama_base_url,omitempty"`
+	LocalOpenAIBaseURL string                 `json:"local_openai_base_url,omitempty"`
+	LocalOpenAIAPIKey  string                 `json:"local_openai_api_key,omitempty"`
+	Preferences        handlers.UIPreferences `json:"preferences,omitempty"`
+	MountedDirs        []string               `json:"mounted_dirs,omitempty"`
+	Mounts             []security.MountGrant  `json:"mounts,omitempty"`
+	PermissionMode     string                 `json:"permission_mode,omitempty"`
 }
 
 type AppState struct {
-	mu             sync.RWMutex
-	apiKey         string
-	openaiAPIKey   string
-	deepseekAPIKey string
-	geminiAPIKey   string
-	claudeAPIKey   string
-	mountedDirs    []string
-	mounts         []security.MountGrant
-	guard          *security.SecurityGuard
-	leases         *security.LeaseManager
-	audit          *security.AuditLogger
-	policy         *security.PolicyEngine
-	approvals      *security.ApprovalManager
-	skills         *skills.SkillRegistry
-	providers      *provider.ProviderRegistry
-	memory         *memory.LocalMemoryStore
-	voice          *voice.VoiceRegistry
-	vault          *security.SecretVault
-	tasks          *agent.TaskEngine
-	runs           *agent.RunEngine
-	personal       *personal.PersonalStore
-	release        *system.ReleaseService
-	osint          *osint.OSINTEngine
-	intel          *intelligence.IntelligenceStore
-	intelSources   *intelligence.IntelligenceSourceRegistry
-	intelMonitor   *osint.GlobalWatchMonitor
+	mu                 sync.RWMutex
+	apiKey             string
+	openaiAPIKey       string
+	deepseekAPIKey     string
+	geminiAPIKey       string
+	claudeAPIKey       string
+	ollamaBaseURL      string
+	localOpenAIBaseURL string
+	localOpenAIAPIKey  string
+	preferences        handlers.UIPreferences
+	mountedDirs        []string
+	mounts             []security.MountGrant
+	guard              *security.SecurityGuard
+	leases             *security.LeaseManager
+	audit              *security.AuditLogger
+	policy             *security.PolicyEngine
+	approvals          *security.ApprovalManager
+	skills             *skills.SkillRegistry
+	providers          *provider.ProviderRegistry
+	memory             *memory.LocalMemoryStore
+	voice              *voice.VoiceRegistry
+	vault              *security.SecretVault
+	tasks              *agent.TaskEngine
+	runs               *agent.RunEngine
+	personal           *personal.PersonalStore
+	release            *system.ReleaseService
+	osint              *osint.OSINTEngine
+	intel              *intelligence.IntelligenceStore
+	intelSources       *intelligence.IntelligenceSourceRegistry
+	intelMonitor       *osint.GlobalWatchMonitor
 }
 
 var state *AppState
@@ -101,7 +114,7 @@ func loadConfig() (string, string, string, string, string, []string, []security.
 	var mounts []security.MountGrant
 	var permMode string
 
-	data, err := os.ReadFile(configFile)
+	data, err := os.ReadFile(resolvedConfigFile())
 	if err == nil {
 		var cfg Config
 		if err := json.Unmarshal(data, &cfg); err == nil {
@@ -132,17 +145,20 @@ func loadConfig() (string, string, string, string, string, []string, []security.
 				encDsKey, _ := security.EncryptGCM(dsKey)
 				encGemKey, _ := security.EncryptGCM(gemKey)
 				encClaudeKey, _ := security.EncryptGCM(claudeKey)
+				encLocalOAIKey, _ := security.EncryptGCM(maybeDecrypt(cfg.LocalOpenAIAPIKey))
 				if key == "local" {
 					encKey = "local"
 				}
 				migratedCfg := Config{
 					APIKey: encKey, OpenAIAPIKey: encOKey,
 					DeepSeekAPIKey: encDsKey, GeminiAPIKey: encGemKey,
-					ClaudeAPIKey: encClaudeKey, MountedDirs: mountedDirs,
-					PermissionMode: permMode,
+					ClaudeAPIKey: encClaudeKey, OllamaBaseURL: cfg.OllamaBaseURL,
+					LocalOpenAIBaseURL: cfg.LocalOpenAIBaseURL, LocalOpenAIAPIKey: encLocalOAIKey,
+					Preferences: cfg.Preferences, MountedDirs: mountedDirs,
+					Mounts: mounts, PermissionMode: permMode,
 				}
 				if migratedData, err := json.MarshalIndent(migratedCfg, "", "  "); err == nil {
-					_ = os.WriteFile(configFile, migratedData, 0600)
+					_ = os.WriteFile(resolvedConfigFile(), migratedData, 0600)
 					log.Println("[CONFIG] Migration complete. Keys are now encrypted at rest.")
 				}
 			}
@@ -199,6 +215,10 @@ func (s *AppState) persistConfigLocked() error {
 	if err != nil {
 		return err
 	}
+	encLocalOAIKey, err := security.EncryptGCM(s.localOpenAIAPIKey)
+	if err != nil {
+		return err
+	}
 	mounts := s.activeMountsLocked()
 	mode := ""
 	if s.policy != nil {
@@ -206,6 +226,8 @@ func (s *AppState) persistConfigLocked() error {
 	}
 	cfg := Config{
 		APIKey: encKey, OpenAIAPIKey: encOKey, DeepSeekAPIKey: encDsKey, GeminiAPIKey: encGemKey, ClaudeAPIKey: encClaudeKey,
+		OllamaBaseURL: s.ollamaBaseURL, LocalOpenAIBaseURL: s.localOpenAIBaseURL, LocalOpenAIAPIKey: encLocalOAIKey,
+		Preferences: handlers.NormalizeUIPreferences(s.preferences),
 		MountedDirs: mountedDirsFromGrants(mounts), Mounts: mounts,
 		PermissionMode: mode,
 	}
@@ -213,10 +235,29 @@ func (s *AppState) persistConfigLocked() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(configFile), 0700); err != nil {
+	targetFile := resolvedConfigFile()
+	if err := os.MkdirAll(filepath.Dir(targetFile), 0700); err != nil {
 		return err
 	}
-	return os.WriteFile(configFile, data, 0600)
+	return os.WriteFile(targetFile, data, 0600)
+}
+
+func loadExtendedConfig() (handlers.UIPreferences, handlers.LocalProviderConfig) {
+	prefs := handlers.NormalizeUIPreferences(handlers.UIPreferences{})
+	localCfg := handlers.LocalProviderConfig{}
+	data, err := os.ReadFile(resolvedConfigFile())
+	if err != nil {
+		return prefs, localCfg
+	}
+	var cfg Config
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return prefs, localCfg
+	}
+	prefs = handlers.NormalizeUIPreferences(cfg.Preferences)
+	localCfg.OllamaBaseURL = strings.TrimSpace(cfg.OllamaBaseURL)
+	localCfg.LocalOpenAIBaseURL = strings.TrimSpace(cfg.LocalOpenAIBaseURL)
+	localCfg.LocalOpenAIAPIKey = maybeDecrypt(cfg.LocalOpenAIAPIKey)
+	return prefs, localCfg
 }
 
 func mountedDirsFromGrants(mounts []security.MountGrant) []string {
@@ -358,13 +399,52 @@ func (s *AppState) GetClaudeKey() string {
 	return s.claudeAPIKey
 }
 
+func (s *AppState) GetPreferences() handlers.UIPreferences {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return handlers.NormalizeUIPreferences(s.preferences)
+}
+
+func (s *AppState) SavePreferences(prefs handlers.UIPreferences) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.preferences = handlers.NormalizeUIPreferences(prefs)
+	return s.persistConfigLocked()
+}
+
+func (s *AppState) GetLocalProviders() handlers.LocalProviderConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return handlers.LocalProviderConfig{
+		OllamaBaseURL:      s.ollamaBaseURL,
+		LocalOpenAIBaseURL: s.localOpenAIBaseURL,
+		LocalOpenAIAPIKey:  s.localOpenAIAPIKey,
+	}
+}
+
+func (s *AppState) SaveLocalProviders(cfg handlers.LocalProviderConfig) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ollamaBaseURL = strings.TrimSpace(cfg.OllamaBaseURL)
+	s.localOpenAIBaseURL = strings.TrimSpace(cfg.LocalOpenAIBaseURL)
+	s.localOpenAIAPIKey = strings.TrimSpace(cfg.LocalOpenAIAPIKey)
+	provider.ConfigureLocalEndpoints(s.ollamaBaseURL, s.localOpenAIBaseURL, s.localOpenAIAPIKey)
+	return s.persistConfigLocked()
+}
+
 func (s *AppState) isConfigured() bool {
 	groqKey := s.GetAPIKey()
 	dsKey := s.GetDeepSeekKey()
 	gemKey := s.GetGeminiKey()
 	clKey := s.GetClaudeKey()
 	oaiKey := s.GetOpenAIKey()
+	s.mu.RLock()
+	hasLocalOpenAI := strings.TrimSpace(s.localOpenAIBaseURL) != ""
+	onboardingDone := s.preferences.OnboardingDone
+	s.mu.RUnlock()
 	return groqKey == "local" ||
+		hasLocalOpenAI ||
+		onboardingDone ||
 		(groqKey != "" && strings.HasPrefix(groqKey, "gsk_")) ||
 		(dsKey != "" && strings.HasPrefix(dsKey, "sk-")) ||
 		(gemKey != "" && strings.HasPrefix(gemKey, "AIza")) ||

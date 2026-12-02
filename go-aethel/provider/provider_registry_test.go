@@ -30,7 +30,7 @@ func TestLiveDiscoveryIsChatOnlyAndFiltersNonChatModels(t *testing.T) {
 
 func TestProviderRegistryEnforcesCapabilitiesAndContext(t *testing.T) {
 	registry := NewProviderRegistry()
-	spec, tools, err := registry.ValidateChat("openai-native/gpt-5.6-sol", "system", []json.RawMessage{json.RawMessage(`{"role":"user","content":"hello"}`)}, true, true)
+	spec, tools, err := registry.ValidateChat("openai-native/gpt-6.1-sol", "system", []json.RawMessage{json.RawMessage(`{"role":"user","content":"hello"}`)}, true, true)
 	if err != nil || !tools || spec.ContextTokens != 1050000 || spec.MaxOutputTokens != 128000 {
 		t.Fatalf("official OpenAI model contract mismatch: spec=%+v tools=%t err=%v", spec, tools, err)
 	}
@@ -48,22 +48,25 @@ func TestProviderRegistryEnforcesCapabilitiesAndContext(t *testing.T) {
 }
 
 func TestRegistryBackedCostCalculation(t *testing.T) {
-	cost := CalculateInferenceCost("openai-native/gpt-5.6-sol", 1000000, 1000000, 0)
-	if cost != 35 {
-		t.Fatalf("unexpected GPT-5.6 Sol cost: %.4f", cost)
+	cost := CalculateInferenceCost("openai-native/gpt-6.1-sol", 1000000, 1000000, 0)
+	// 1M input at $2 and 1M output at $10 is $12, but 1M input is above the 272K
+	// long-context threshold, so the input side doubles: $4 + $10 = $14. The output
+	// rate is not part of the surcharge, which is why this is not $24.
+	if cost != 14 {
+		t.Fatalf("unexpected GPT-6.1 Sol cost: %.4f (want 14: input doubled, output not)", cost)
 	}
 }
 
 func TestProviderFallbackPreservesRequiredCapabilities(t *testing.T) {
 	registry := NewProviderRegistry()
 	app := &mockKeyProvider{}
-	selected, changed := registry.SelectAvailable("openai-native/gpt-5.6-sol", app, true, true)
+	selected, changed := registry.SelectAvailable("openai-native/gpt-6.1-sol", app, true, true)
 	if !changed || selected.Provider != "Groq" || !selected.SupportsTools || !selected.SupportsVision {
 		t.Fatalf("capability-preserving fallback failed: selected=%+v changed=%t", selected, changed)
 	}
 	withoutProviders := &mockNoKeyProvider{}
-	requested, changed := registry.SelectAvailable("openai-native/gpt-5.6-sol", withoutProviders, true, true)
-	if changed || requested.ID != "openai-native/gpt-5.6-sol" {
+	requested, changed := registry.SelectAvailable("openai-native/gpt-6.1-sol", withoutProviders, true, true)
+	if changed || requested.ID != "openai-native/gpt-6.1-sol" {
 		t.Fatalf("fallback fabricated an unavailable provider: %+v changed=%t", requested, changed)
 	}
 }
@@ -93,5 +96,42 @@ func TestProviderConfigurationGateRejectsOpaqueAndMalformedValues(t *testing.T) 
 	}
 	if !IsConfiguredProviderKey("Groq", "  gsk_valid_test_value  ") {
 		t.Fatal("trimmed Groq key was not recognized consistently")
+	}
+}
+
+func TestDec2026ModelCatalogContractsPass(t *testing.T) {
+	registry := NewProviderRegistry()
+	expected := []string{
+		"openai-native/gpt-6.2-astra",
+		"openai-native/gpt-6.2-sol",
+		"openai-native/gpt-6.1-terra",
+		"claude/claude-fable-5-2",
+		"claude/claude-haiku-5-5",
+		"gemini/gemini-4-argon",
+		"gemini/gemini-4-carbon",
+		"gemini/gemini-4-neon",
+		"gemini/gemini-4-hydrogen",
+		"deepseek/deepseek-v4-pro",
+		"llama-3.3-70b-versatile",
+		"llama-3.1-8b-instant",
+	}
+	for _, id := range expected {
+		spec, ok := registry.Resolve(id)
+		if !ok {
+			t.Fatalf("missing registry spec for %s", id)
+		}
+		if _, ok := ReasoningCapabilityFor(id); !ok {
+			t.Fatalf("missing reasoning matrix row for %s", id)
+		}
+		if _, ok := CachingCapabilityFor(id); !ok {
+			t.Fatalf("missing caching matrix row for %s", id)
+		}
+		if err := ValidateReasoningOptions(id, spec.ReasoningOptions, spec.DefaultReasoning); err != nil {
+			t.Fatalf("reasoning options invalid for %s: %v", id, err)
+		}
+	}
+	lvl, changed, ok := NormalizeReasoningLevel("llama-3.3-70b-versatile", ReasoningHigh)
+	if !ok || !changed || lvl != ReasoningNone {
+		t.Fatalf("DialectNone clamp failed: lvl=%q changed=%t ok=%t", lvl, changed, ok)
 	}
 }

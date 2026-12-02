@@ -2,8 +2,10 @@
 // Case Workspace: evidence-first, case-scoped, pure DOM rendering.
 
 import { state } from './state.js';
+import { t } from './i18n.js';
+import { formatPercent, percentFromInteger } from './osint/confidence.js';
+import { API, byID, element, toast, api, safeHTTPSURL, clampConfidence, downloadMarkdown, showCaseDialog, confirmDestructive } from './case_workspace_dialog.js';
 
-const API = '/v1/intelligence/';
 const REFRESH_INTERVAL_MS = 25_000;
 const SAFE_ENTITY_KINDS = Object.freeze(['person', 'organisation', 'location', 'asset', 'event', 'geo_point']);
 
@@ -11,172 +13,6 @@ let currentCase = null;
 let casesCache = [];
 let initialized = false;
 let detailGeneration = 0;
-
-function byID(id) { return document.getElementById(id); }
-
-function element(tag, className = '', text = '') {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text !== '') node.textContent = String(text);
-    return node;
-}
-
-function toast(message, type = 'info') {
-    if (typeof window.showAethelToast === 'function') {
-        window.showAethelToast(message, type);
-        return;
-    }
-    const region = byID('case-status-region');
-    if (region) {
-        region.textContent = message;
-        region.dataset.status = type;
-    }
-}
-
-async function api(path, options = {}) {
-    const response = await fetch(API + path, {
-        headers: { 'Content-Type': 'application/json' },
-        ...options,
-    });
-    if (!response.ok) {
-        const detail = (await response.text().catch(() => '')).slice(0, 500);
-        throw new Error(`HTTP ${response.status}${detail ? ` · ${detail}` : ''}`);
-    }
-    return response.json();
-}
-
-function safeHTTPSURL(value) {
-    try {
-        const parsed = new URL(String(value || ''));
-        return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? parsed : null;
-    } catch (_) {
-        return null;
-    }
-}
-
-function clampConfidence(value, fallback = 65) {
-    const parsed = Number.parseInt(String(value), 10);
-    return Number.isFinite(parsed) ? Math.max(0, Math.min(100, parsed)) : fallback;
-}
-
-function downloadMarkdown(filename, content) {
-    const blob = new Blob([String(content || '')], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-}
-
-function closeCaseDialog(overlay, result, resolve) {
-    overlay.remove();
-    resolve(result);
-}
-
-function showCaseDialog({ title, description = '', fields = [], confirmLabel = 'BESTÄTIGEN', danger = false }) {
-    return new Promise(resolve => {
-        const overlay = element('div', 'case-dialog-overlay');
-        overlay.setAttribute('role', 'dialog');
-        overlay.setAttribute('aria-modal', 'true');
-        const panel = element('form', `case-dialog${danger ? ' case-dialog-danger' : ''}`);
-        const heading = element('header', 'case-dialog-header');
-        const identity = element('div', 'case-dialog-identity');
-        identity.append(element('span', 'case-dialog-kicker', 'CASE WORKSPACE // OPERATOR INPUT'), element('h3', '', title));
-        const close = element('button', 'case-dialog-close', '×');
-        close.type = 'button';
-        close.setAttribute('aria-label', 'Dialog schließen');
-        heading.append(identity, close);
-        panel.appendChild(heading);
-        if (description) panel.appendChild(element('p', 'case-dialog-description', description));
-
-        const controls = new Map();
-        const fieldGrid = element('div', 'case-dialog-fields');
-        fields.forEach((field, index) => {
-            const wrapper = element('label', `case-dialog-field${field.wide ? ' case-dialog-field-wide' : ''}`);
-            wrapper.appendChild(element('span', '', field.label));
-            let control;
-            if (field.type === 'textarea') {
-                control = document.createElement('textarea');
-                control.rows = field.rows || 5;
-            } else if (field.type === 'select') {
-                control = document.createElement('select');
-                (field.options || []).forEach(optionValue => {
-                    const option = document.createElement('option');
-                    const optionObject = typeof optionValue === 'object' ? optionValue : { value: optionValue, label: optionValue };
-                    option.value = String(optionObject.value);
-                    option.textContent = String(optionObject.label);
-                    control.appendChild(option);
-                });
-            } else {
-                control = document.createElement('input');
-                control.type = field.type || 'text';
-            }
-            control.name = field.name;
-            control.value = String(field.value ?? '');
-            control.placeholder = field.placeholder || '';
-            control.required = field.required !== false;
-            if (field.min != null) control.min = String(field.min);
-            if (field.max != null) control.max = String(field.max);
-            if (field.minLength) control.minLength = field.minLength;
-            if (field.maxLength) control.maxLength = field.maxLength;
-            wrapper.appendChild(control);
-            fieldGrid.appendChild(wrapper);
-            controls.set(field.name, control);
-            if (index === 0) setTimeout(() => control.focus(), 0);
-        });
-        if (fields.length) panel.appendChild(fieldGrid);
-
-        const error = element('div', 'case-dialog-error');
-        error.hidden = true;
-        panel.appendChild(error);
-        const actions = element('footer', 'case-dialog-actions');
-        const cancel = element('button', 'cyber-button case-dialog-cancel', 'ABBRECHEN');
-        cancel.type = 'button';
-        const submit = element('button', `cyber-button case-dialog-confirm${danger ? ' danger' : ''}`, confirmLabel);
-        submit.type = 'submit';
-        actions.append(cancel, submit);
-        panel.appendChild(actions);
-        overlay.appendChild(panel);
-        document.body.appendChild(overlay);
-
-        let escape;
-        const dismiss = () => {
-            if (escape) document.removeEventListener('keydown', escape);
-            closeCaseDialog(overlay, null, resolve);
-        };
-        close.addEventListener('click', dismiss);
-        cancel.addEventListener('click', dismiss);
-        overlay.addEventListener('mousedown', event => { if (event.target === overlay) dismiss(); });
-        escape = event => {
-            if (event.key === 'Escape') {
-                document.removeEventListener('keydown', escape);
-                dismiss();
-            }
-        };
-        document.addEventListener('keydown', escape);
-        panel.addEventListener('submit', event => {
-            event.preventDefault();
-            const values = {};
-            for (const [name, control] of controls) {
-                const value = control.value.trim();
-                if (control.required && !value) {
-                    error.textContent = `${control.closest('label')?.firstElementChild?.textContent || name} ist erforderlich.`;
-                    error.hidden = false;
-                    control.focus();
-                    return;
-                }
-                values[name] = value;
-            }
-            document.removeEventListener('keydown', escape);
-            closeCaseDialog(overlay, values, resolve);
-        });
-    });
-}
-
-async function confirmDestructive(title, description) {
-    return Boolean(await showCaseDialog({ title, description, fields: [], confirmLabel: 'DAUERHAFT LÖSCHEN', danger: true }));
-}
 
 export async function initCaseWorkspace() {
     if (initialized) return;
@@ -236,8 +72,8 @@ export async function refreshCaseWorkspace(showLoading = true) {
 
 function renderEmptyDetails(container) {
     const empty = element('div', 'case-details-empty');
-    empty.append(element('span', 'case-empty-symbol', '◇'), element('h3', '', 'Kein aktiver Case'), element('p', '', 'Eröffne einen Fall oder übernimm eine belegte Beobachtung aus Global Watch.'));
-    const importButton = element('button', 'cyber-button case-import-button', 'AUS GLOBAL WATCH IMPORTIEREN');
+    empty.append(element('span', 'case-empty-symbol', '◇'), element('h3', '', t('case.noneTitle')), element('p', '', t('case.noneSub')));
+    const importButton = element('button', 'cyber-button case-import-button', t('case.importGw'));
     importButton.type = 'button';
     importButton.addEventListener('click', () => void importFromGlobalWatch());
     empty.appendChild(importButton);
@@ -247,7 +83,7 @@ function renderEmptyDetails(container) {
 function renderCaseList(container, cases) {
     container.replaceChildren();
     if (!cases.length) {
-        container.appendChild(element('div', 'case-empty', 'Keine aktiven Ermittlungsverfahren. Global-Watch-Beobachtungen können hierher übernommen werden.'));
+        container.appendChild(element('div', 'case-empty', t('case.empty')));
         return;
     }
     cases.forEach(caseItem => {
@@ -352,7 +188,7 @@ function renderCaseDetail(container, caseItem) {
     if (!entities.length) entitySection.body.appendChild(element('div', 'case-section-empty', 'Keine belegten Entitäten.'));
     entities.forEach(item => {
         const row = element('div', 'case-entity-row');
-        row.append(element('span', '', String(item.kind || 'entity').toUpperCase()), element('strong', '', item.label || item.id || '—'), element('span', '', `${clampConfidence(item.confidence, 0)}%`));
+        row.append(element('span', '', String(item.kind || 'entity').toUpperCase()), element('strong', '', item.label || item.id || '—'), element('span', '', formatPercent(percentFromInteger(item.confidence))));
         entitySection.body.appendChild(row);
     });
     entitySection.wrapper.appendChild(actionButton('+ ENTITÄT', '', () => void addEntity(caseItem.id)));
@@ -361,7 +197,7 @@ function renderCaseDetail(container, caseItem) {
     if (!relations.length) relationSection.body.appendChild(element('div', 'case-section-empty', 'Keine beleggebundenen Beziehungen.'));
     relations.forEach(item => {
         const row = element('div', 'case-relation-row');
-        row.append(element('span', '', item.from || item.from_entity_id || '—'), element('strong', '', item.type || item.relation || 'RELATED_TO'), element('span', '', item.to || item.to_entity_id || '—'), element('small', '', `${clampConfidence(item.confidence, 0)}% · EV ${String(item.evidenceId || item.evidence_id || '').slice(0, 10)}`));
+        row.append(element('span', '', item.from || item.from_entity_id || '—'), element('strong', '', item.type || item.relation || 'RELATED_TO'), element('span', '', item.to || item.to_entity_id || '—'), element('small', '', `${formatPercent(percentFromInteger(item.confidence))} · EV ${String(item.evidenceId || item.evidence_id || '').slice(0, 10)}`));
         relationSection.body.appendChild(row);
     });
     relationSection.wrapper.appendChild(actionButton('+ RELATION', '', () => void addRelation(caseItem.id, entities, evidence)));
@@ -432,7 +268,7 @@ async function addEntity(caseID) {
         fields: [
             { name: 'label', label: 'Entitätsbezeichnung', maxLength: 240 },
             { name: 'kind', label: 'Entitätstyp', type: 'select', options: SAFE_ENTITY_KINDS },
-            { name: 'confidence', label: 'Konfidenz', type: 'number', value: '65', min: 0, max: 100 },
+            { name: 'confidence', label: 'Konfidenz (0 = unbewertet)', type: 'number', value: '', min: 0, max: 100 },
         ],
         confirmLabel: 'ENTITÄT SPEICHERN',
     });
@@ -460,7 +296,7 @@ async function addRelation(caseID, entities, evidence) {
             { name: 'to_entity_id', label: 'Zielentität', type: 'select', options: entityOptions },
             { name: 'relation', label: 'Relationstyp', value: 'related_to', maxLength: 100 },
             { name: 'evidence_id', label: 'Evidence-Referenz', type: 'select', options: evidenceOptions },
-            { name: 'confidence', label: 'Konfidenz', type: 'number', value: '70', min: 0, max: 100 },
+            { name: 'confidence', label: 'Konfidenz (0 = unbewertet)', type: 'number', value: '', min: 0, max: 100 },
         ],
         confirmLabel: 'RELATION VERKNÜPFEN',
     });
@@ -470,7 +306,7 @@ async function addRelation(caseID, entities, evidence) {
         return;
     }
     try {
-        await api(`cases/${encodeURIComponent(caseID)}/relations`, { method: 'POST', body: JSON.stringify({ ...values, confidence: clampConfidence(values.confidence, 70) }) });
+        await api(`cases/${encodeURIComponent(caseID)}/relations`, { method: 'POST', body: JSON.stringify({ ...values, confidence: clampConfidence(values.confidence) }) });
         await refreshCaseWorkspace(false);
         toast('Relation wurde evidence-gebunden gespeichert.', 'success');
     } catch (error) {
@@ -544,7 +380,15 @@ async function promoteToCase(title, summary, source, lat, lon, sourceEventID) {
         const latitude = Number(lat);
         const longitude = Number(lon);
         if (Number.isFinite(latitude) && Number.isFinite(longitude) && latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180 && (Math.abs(latitude) > 0.001 || Math.abs(longitude) > 0.001)) {
-            await api(`cases/${encodeURIComponent(created.id)}/entities`, { method: 'POST', body: JSON.stringify({ label: `${latitude.toFixed(4)},${longitude.toFixed(4)}`, kind: 'geo_point', confidence: 70 }) }).catch(() => {});
+            // 'geo_point' was not a valid case-entity kind, so this call always failed and
+            // the .catch(() => {}) hid it: the promoted case never got its location entity.
+            // The kind is 'location', the confidence is unassessed (0), and a failure is
+            // reported instead of swallowed.
+            try {
+                await api(`cases/${encodeURIComponent(created.id)}/entities`, { method: 'POST', body: JSON.stringify({ label: `${latitude.toFixed(4)},${longitude.toFixed(4)}`, kind: 'location', confidence: 0 }) });
+            } catch (error) {
+                toast(`Fall eröffnet, aber die Geo-Entität konnte nicht gespeichert werden: ${error.message}`, 'error');
+            }
         }
         currentCase = created;
         await refreshCaseWorkspace();

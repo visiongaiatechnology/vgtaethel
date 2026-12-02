@@ -1,0 +1,45 @@
+/* 2D globe fallback styling (GW + Shadow).
+   These rules used to be injected as an inline <style> element at runtime. With the strict
+   CSP (style-src-elem 'self') that inline element was blocked in server/desktop mode, so the
+   fallback mounted unstyled. The stylesheet is now a normal same-origin CSS file referenced
+   from index.html; runtime injection is gone. Keep the selectors scoped to .globe-fallback. */
+.globe-fallback{position:absolute;inset:0;overflow:hidden;background:
+  radial-gradient(circle at 50% 46%,rgba(0,38,64,.55),transparent 62%),
+  radial-gradient(circle at 50% 50%,#04101d 0,#020913 58%,#01050b 100%);}
+.globe-fallback-canvas{position:absolute;inset:0;z-index:20;display:block;width:100%;height:100%;
+  cursor:grab;touch-action:none;}
+.globe-fallback-canvas:active{cursor:grabbing;}
+.globe-fallback-canvas:focus-visible{outline:1px solid rgba(0,240,255,.65);outline-offset:-2px;}
+.globe-fallback-banner{position:absolute;left:10px;top:10px;z-index:120;
+  max-width:min(720px,calc(100% - 20px));display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;
+  padding:8px 12px;border:1px solid rgba(255,170,0,.55);border-radius:6px;
+  background:rgba(9,7,2,.94);color:#ffd479;
+  font:600 10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.05em;
+  box-shadow:0 8px 26px rgba(0,0,0,.6);}
+.globe-fallback--compact .globe-fallback-banner{padding:6px 8px;gap:4px 8px;
+  font-size:9px;line-height:1.35;}
+.globe-fallback-banner strong{color:#ffb020;letter-spacing:.13em;white-space:nowrap;}
+.globe-fallback-reason{color:#ffe9b8;font-weight:500;}
+.globe-fallback-status{color:#9fe8ff;font-weight:600;}
+.globe-fallback-retry{pointer-events:auto;cursor:pointer;border:1px solid rgba(255,176,32,.65);
+  border-radius:4px;background:rgba(255,176,32,.12);color:#ffcf6b;padding:4px 9px;
+  font:700 9px/1.3 ui-monospace,Consolas,monospace;letter-spacing:.08em;}
+.globe-fallback--compact .globe-fallback-retry{padding:3px 7px;}
+.globe-fallback-retry:hover{background:rgba(255,176,32,.24);}
+.globe-fallback-retry[disabled]{opacity:.55;cursor:progress;}
+/* The SHADOW map panel blurs its backdrop, which makes the panel itself the stacking
+   context and traps the banner below sibling status strips (e.g. #shadow-flash). The
+   exceptional fallback state keeps the panel surface but drops the blur so the banner
+   and its retry stay above the shell's status line. */
+.shadow-panel.globe-fallback-panel{backdrop-filter:none;}
+.globe-fallback--tactical .globe-fallback-banner{
+  width:auto;padding:5px 10px;gap:8px;
+  border-color:rgba(201,168,78,.28);background:rgba(7,10,8,.84);color:#d7c68b;
+  font-size:9px;box-shadow:0 4px 14px rgba(0,0,0,.45);}
+.globe-fallback--tactical .globe-fallback-banner strong{color:#f1d889;letter-spacing:.12em;}
+.globe-fallback--tactical .globe-fallback-reason{color:#9aa294;}
+.globe-fallback--tactical .globe-fallback-retry{
+  border-color:rgba(201,168,78,.36);background:rgba(201,168,78,.08);color:#e6cf84;padding:2px 7px;font-size:8px;}
+.globe-fallback-hint{position:absolute;left:10px;bottom:8px;z-index:25;pointer-events:none;
+  color:rgba(168,216,255,.62);font:500 9px/1.4 ui-monospace,Consolas,monospace;
+  text-shadow:0 1px 2px #000;letter-spacing:.05em;}

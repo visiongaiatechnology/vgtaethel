@@ -168,7 +168,7 @@ var groqWhisperHTTPClient = &http.Client{
 }
 
 func (g *GroqWhisperProvider) Transcribe(audioBytes []byte, filename string) (string, error) {
-	apiKey := state.getAPIKey()
+	apiKey := state.apiKey()
 	if apiKey == "" {
 		return "", fmt.Errorf("Groq API key not configured")
 	}
@@ -232,7 +232,7 @@ func (g *GroqWhisperProvider) Transcribe(audioBytes []byte, filename string) (st
 }
 
 func (g *GroqWhisperProvider) HealthCheck() bool {
-	return state.getAPIKey() != ""
+	return state.apiKey() != ""
 }
 
 // VoiceRegistry coordinates speech interfaces and fallbacks
@@ -274,6 +274,10 @@ func (vr *VoiceRegistry) DisableSAPI5() {
 	vr.sapi5TTS.mu.Lock()
 	vr.sapi5TTS.enabled = false
 	vr.sapi5TTS.mu.Unlock()
+	// Withdraw the scanned voices as well. Keeping them would advertise voices
+	// that can no longer synthesize, so the operator would select one and get a
+	// synthesis failure instead of an honest, empty list.
+	vr.sapi5Voices = nil
 }
 
 // scanLocalSAPI5Voices queries Windows for installed SAPI5 voices
@@ -327,25 +331,27 @@ func (vr *VoiceRegistry) GetAvailableVoices() []VoiceProfile {
 	vr.Mu.RLock()
 	defer vr.Mu.RUnlock()
 
-	var list []VoiceProfile
+	list := make([]VoiceProfile, 0)
 
-	// Sherpa-ONNX primary voices
-	for _, v := range vr.Sherpa.ListVoices() {
-		list = append(list, VoiceProfile{
-			ID:        v.ID,
-			Name:      fmt.Sprintf("%s (Sherpa %s)", v.Name, strings.ToUpper(v.Language)),
-			Type:      "sherpa",
-			Gender:    v.Gender,
-			Available: v.Configured,
-			Offline:   true,
-			Language:  v.Language,
-		})
+	// Sherpa-ONNX primary voices. The engine may legitimately be absent: the
+	// registry tolerates a nil engine (SynthesizeJSON reports it explicitly), so
+	// every accessor must tolerate it too instead of panicking the voice panel.
+	if vr.Sherpa != nil {
+		for _, v := range vr.Sherpa.ListVoices() {
+			list = append(list, VoiceProfile{
+				ID:        v.ID,
+				Name:      fmt.Sprintf("%s (Sherpa %s)", v.Name, strings.ToUpper(v.Language)),
+				Type:      "sherpa",
+				Gender:    v.Gender,
+				Available: v.Configured,
+				Offline:   true,
+				Language:  v.Language,
+			})
+		}
 	}
 
 	// SAPI5 fallback voices
-	for _, v := range vr.sapi5Voices {
-		list = append(list, v)
-	}
+	list = append(list, vr.sapi5Voices...)
 
 	return list
 }
@@ -404,12 +410,23 @@ func (vr *VoiceRegistry) GetHealthStatus() map[string]interface{} {
 	vr.Mu.RLock()
 	defer vr.Mu.RUnlock()
 
-	sherpaHealth := vr.Sherpa.Health()
-	sapi5Health := vr.sapi5TTS.HealthCheck()
-	groqHealth := vr.groqSTT.HealthCheck()
+	// A missing engine is a reportable state, not a panic. The health payload is
+	// consumed by the operator UI, which must be able to show "unavailable".
+	sherpaHealth := map[string]interface{}{
+		"provider":   "sherpa_local",
+		"offline":    true,
+		"configured": false,
+		"available":  false,
+		"warnings":   []string{"Sherpa-ONNX Engine ist nicht initialisiert"},
+	}
+	if vr.Sherpa != nil {
+		sherpaHealth = vr.Sherpa.Health()
+	}
+	sapi5Health := vr.sapi5TTS != nil && vr.sapi5TTS.HealthCheck()
+	groqHealth := vr.groqSTT != nil && vr.groqSTT.HealthCheck()
 
 	status := "ONLINE"
-	if !sherpaHealth["configured"].(bool) && !sapi5Health {
+	if !healthFlag(sherpaHealth, "configured") && !sapi5Health {
 		status = "DEGRADED (Keine lokale TTS-Stimme konfiguriert)"
 	}
 
@@ -421,4 +438,12 @@ func (vr *VoiceRegistry) GetHealthStatus() map[string]interface{} {
 	}
 
 	return result
+}
+
+// healthFlag reads one boolean field from a health payload without asserting on
+// its dynamic type. A provider that renames or omits a field must degrade the
+// report, never crash the caller.
+func healthFlag(payload map[string]interface{}, key string) bool {
+	value, ok := payload[key].(bool)
+	return ok && value
 }

@@ -3,8 +3,12 @@
 // Purpose: Live Flow Timeline (Agent Turns, Traces & Steps)
 
 import { state } from '../../state.js';
+import { registerWindowCleanup } from '../window_manager.js';
 
 let livePollTimer = null;
+// Returned by registerWindowCleanup; called before re-registering so a re-rendered
+// window never accumulates one teardown per render.
+let liveCleanupUnregister = null;
 
 export function renderLiveApp(body) {
     if (!body) return;
@@ -75,4 +79,21 @@ export function renderLiveApp(body) {
         if (!windowEl || windowEl.classList.contains('hidden')) return;
         void render();
     }, 2200);
+
+    // Closing the window only adds `.hidden`; without this teardown the interval kept
+    // running for the rest of the session. The window manager runs the registered
+    // cleanup on close, and a re-render replaces the registration instead of stacking it.
+    if (liveCleanupUnregister) {
+        liveCleanupUnregister();
+        liveCleanupUnregister = null;
+    }
+    const windowEl = body.closest('.sphere-window');
+    if (windowEl) {
+        liveCleanupUnregister = registerWindowCleanup(windowEl, () => {
+            if (livePollTimer) {
+                clearInterval(livePollTimer);
+                livePollTimer = null;
+            }
+        });
+    }
 }

@@ -84,7 +84,7 @@ func TestReasoningPolicyMinimizesDirectRequests(t *testing.T) {
 	if effort, visibility := reasoningPolicy(CognitiveDirect, "openai/gpt-oss-20b"); effort != "low" || visibility != "hidden" {
 		t.Fatalf("unexpected GPT-OSS direct policy: %s %s", effort, visibility)
 	}
-	if effort, _ := reasoningPolicy(CognitiveDirect, "qwen/qwen3.6-27b"); effort != "none" {
+	if effort, _ := reasoningPolicy(CognitiveDirect, "qwen/qwen3.8-27b"); effort != "none" {
 		t.Fatalf("Qwen direct policy should disable reasoning, got %s", effort)
 	}
 	if effort, _ := reasoningPolicy(CognitiveExtended, "openai/gpt-oss-120b"); effort != "high" {

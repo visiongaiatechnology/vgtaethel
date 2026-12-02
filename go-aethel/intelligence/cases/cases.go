@@ -16,20 +16,20 @@ import (
 )
 
 type Case struct {
-	ID             string                  `json:"id"`
-	Purpose        string                  `json:"purpose"`
-	Classification string                  `json:"classification"`
-	Policy         string                  `json:"policy"`
-	AllowedSources []string                `json:"allowed_sources"`
-	Evidence       []intelligence.Evidence `json:"evidence"`
-	Entities       []intelligence.Entity   `json:"entities"`
-	Relations      []intelligence.Relation `json:"relations"`
+	ID             string                    `json:"id"`
+	Purpose        string                    `json:"purpose"`
+	Classification string                    `json:"classification"`
+	Policy         string                    `json:"policy"`
+	AllowedSources []string                  `json:"allowed_sources"`
+	Evidence       []intelligence.Evidence   `json:"evidence"`
+	Entities       []intelligence.Entity     `json:"entities"`
+	Relations      []intelligence.Relation   `json:"relations"`
 	Timeline       []intelligence.AuditEvent `json:"timeline"`
-	Reports        []intelligence.Briefing `json:"reports"`
+	Reports        []intelligence.Briefing   `json:"reports"`
 	Audit          []intelligence.AuditEvent `json:"audit"`
-	ReIdRequests   []ReIdRequest           `json:"reid_requests"`
-	CreatedAt      time.Time               `json:"created_at"`
-	PseudonymKey   []byte                  `json:"-"` // never serialized
+	ReIdRequests   []ReIdRequest             `json:"reid_requests"`
+	CreatedAt      time.Time                 `json:"created_at"`
+	PseudonymKey   []byte                    `json:"-"` // never serialized
 }
 
 type ReIdRequest struct {
@@ -111,4 +111,3 @@ func (c *Case) SealEvidence(srcID, excerpt, sha string) intelligence.Evidence {
 }
 
 // All external content remains untrusted. Re-ID never automatic.
-

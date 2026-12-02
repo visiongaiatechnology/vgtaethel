@@ -1,0 +1,469 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   VGT AETHEL — CONTENT TYPOGRAPHY
+   ═══════════════════════════════════════════════════════════════════════════
+
+   WHY THIS FILE EXISTS
+
+   The interface has two registers and only one of them was designed.
+
+   CHROME — panel titles, badges, message headers, status labels. Wide tracking,
+   monospace, the cyan signature. That is the product's identity and it is
+   deliberate: the bare `h2` rule in style.css gives every panel heading
+   "letter-spacing: 0.25em" and it should keep doing so.
+
+   CONTENT — an answer, a briefing, a report, a dossier. Prose the operator
+   reads for minutes at a time.
+
+   The chrome register was leaking into the content register. `style.css` is
+   loaded first and defines a bare `h2`, which matches *every* h2 in the
+   document — including the ones `marked` produces inside a chat answer. So a
+   sentence like "Der stärkste Kandidat: The Three-Body Problem (Cixin Liu)"
+   was rendered in monospace, tracked out by a quarter em, with gradient text —
+   a panel label applied to a sentence. Meanwhile `h1`, `h3` and `h4` had no
+   content rule at all, so the hierarchy in a long answer was flat, then
+   suddenly loud, then flat again.
+
+   The reset that was meant to fix this targeted `.markdown-body`, which the
+   chat does not use: the chat builds `<div class="msg-body">`. So the fix
+   reached briefings, reports and space analysis — and missed the surface the
+   operator actually spends the day in.
+
+   WHAT THIS FILE DOES
+
+   One content scale, shared by every surface that renders operator-facing
+   prose, declared once instead of five times. The chrome rules are untouched.
+
+   The systematic distinction the two registers now follow:
+
+       wide tracking  →  chrome and labels   (short, scanned)
+       tight tracking →  content and prose   (long, read)
+
+   That is the whole reason a company name at 0.25em looks considered and a
+   sentence at 0.25em looks broken.
+
+   WHY THE !important FLAGS
+
+   The chat bubble rules in aethel-ui-production.css set gradient backgrounds,
+   glowing list markers and a bordered h1 with `!important`. This file is loaded
+   last and overrides them; it carries `!important` only where it must beat an
+   existing `!important`, never to win an argument with ordinary CSS.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+:root {
+    /* Content type scale. Deliberately not the chrome scale: these values are
+       about reading comfort over a long answer, not about signalling a zone. */
+    --content-measure: 74ch;
+    --content-size-body: 14.5px;
+    --content-size-h1: 1.4375rem;
+    --content-size-h2: 1.1875rem;
+    --content-size-h3: 1rem;
+    --content-size-h4: 0.90625rem;
+    --content-leading: 1.68;
+    --content-rule: rgba(120, 190, 214, 0.18);
+}
+
+/* ── The shared content scope ───────────────────────────────────────────────
+   Every surface that renders markdown for a human. Adding a surface here is
+   the whole integration step; nothing else in this file is surface-specific. */
+.markdown-body,
+#chat-output .msg-body,
+.msg-body,
+.gw-briefing-content,
+.gw-report-reader-body,
+.space-analysis-final-body,
+.space-package-card-body,
+.startup-briefing-report {
+    font-family: var(--font-sans) !important;
+    font-size: var(--content-size-body);
+    line-height: var(--content-leading);
+    color: var(--a-text-soft);
+    text-wrap: pretty;
+}
+
+/* ── Headings ───────────────────────────────────────────────────────────────
+   Four steps, each carried by five properties at once — size, weight, colour,
+   tracking and space — so the hierarchy survives greyscale and survives the
+   effects being switched off. Size alone is not hierarchy.
+
+   Space is used as an active tool: the gap above a heading is always larger
+   than the gap below it, which binds a heading to the text it introduces
+   instead of leaving it floating between two paragraphs. */
+.markdown-body h1, #chat-output .msg-body h1, .msg-body h1,
+.gw-briefing-content h1, .gw-report-reader-body h1,
+.space-analysis-final-body h1, .space-package-card-body h1, .startup-briefing-report h1 {
+    font-family: var(--font-sans) !important;
+    font-size: var(--content-size-h1) !important;
+    font-weight: 650 !important;
+    letter-spacing: -0.021em !important;
+    line-height: 1.28 !important;
+    color: var(--a-text) !important;
+    text-transform: none !important;
+    /* The previous treatment wrapped h1 in a gradient panel with a cyan bar.
+       A heading is not a container: it has no functional boundary to draw, so
+       the box was decoration standing in for hierarchy. The hierarchy now
+       comes from the type itself. */
+    background: none !important;
+    -webkit-background-clip: border-box !important;
+    background-clip: border-box !important;
+    -webkit-text-fill-color: currentColor !important;
+    border: 0 !important;
+    border-left: 0 !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    margin: 34px 0 12px 0 !important;
+}
+
+.markdown-body h2, #chat-output .msg-body h2, .msg-body h2,
+.gw-briefing-content h2, .gw-report-reader-body h2,
+.space-analysis-final-body h2, .space-package-card-body h2, .startup-briefing-report h2 {
+    font-family: var(--font-sans) !important;
+    font-size: var(--content-size-h2) !important;
+    font-weight: 650 !important;
+    letter-spacing: -0.016em !important;
+    line-height: 1.34 !important;
+    color: #eaf3f8 !important;
+    text-transform: none !important;
+    background: none !important;
+    -webkit-background-clip: border-box !important;
+    background-clip: border-box !important;
+    -webkit-text-fill-color: currentColor !important;
+    border: 0 !important;
+    border-bottom: 0 !important;
+    padding: 0 !important;
+    margin: 30px 0 10px 0 !important;
+}
+
+.markdown-body h3, #chat-output .msg-body h3, .msg-body h3,
+.gw-briefing-content h3, .gw-report-reader-body h3,
+.space-analysis-final-body h3, .space-package-card-body h3, .startup-briefing-report h3 {
+    font-family: var(--font-sans) !important;
+    font-size: var(--content-size-h3) !important;
+    font-weight: 650 !important;
+    letter-spacing: -0.008em !important;
+    line-height: 1.4 !important;
+    /* The third level steps back in contrast rather than forward in colour.
+       The previous scale made it orange and the fourth violet, which spent two
+       semantic colours on structure and left nothing to signal real state. */
+    color: #dfeaf1 !important;
+    text-transform: none !important;
+    background: none !important;
+    -webkit-text-fill-color: currentColor !important;
+    border: 0 !important;
+    padding: 0 !important;
+    margin: 24px 0 9px 0 !important;
+}
+
+.markdown-body h4, #chat-output .msg-body h4, .msg-body h4,
+.gw-briefing-content h4, .gw-report-reader-body h4,
+.space-analysis-final-body h4, .space-package-card-body h4, .startup-briefing-report h4 {
+    font-family: var(--font-sans) !important;
+    font-size: var(--content-size-h4) !important;
+    font-weight: 700 !important;
+    letter-spacing: 0 !important;
+    line-height: 1.45 !important;
+    color: var(--a-text-dim) !important;
+    text-transform: none !important;
+    background: none !important;
+    -webkit-text-fill-color: currentColor !important;
+    border: 0 !important;
+    padding: 0 !important;
+    margin: 20px 0 6px 0 !important;
+}
+
+/* A heading opening a message must not push the first line down. */
+.markdown-body > :first-child,
+#chat-output .msg-body > :first-child,
+.msg-body > :first-child,
+.gw-briefing-content > :first-child,
+.gw-report-reader-body > :first-child {
+    margin-top: 0 !important;
+}
+
+/* ── Prose ──────────────────────────────────────────────────────────────────
+   Line length is bounded for reading, not stretched to fill whatever the
+   bubble happens to be. Long lines are the single largest readability cost in
+   a wide chat pane. */
+.markdown-body p, #chat-output .msg-body p, .msg-body p,
+.gw-briefing-content p, .gw-report-reader-body p,
+.space-analysis-final-body p, .space-package-card-body p, .startup-briefing-report p {
+    max-width: var(--content-measure);
+    margin: 0 0 14px 0 !important;
+    font-size: var(--content-size-body) !important;
+    line-height: var(--content-leading) !important;
+    color: var(--a-text-soft) !important;
+}
+
+/* Emphasis carries meaning, so it is weight plus contrast, not colour. */
+.markdown-body strong, .markdown-body b,
+#chat-output .msg-body strong, #chat-output .msg-body b,
+.msg-body strong, .msg-body b,
+.gw-briefing-content strong, .gw-report-reader-body strong {
+    color: var(--a-text) !important;
+    font-weight: 650 !important;
+}
+
+.markdown-body em, #chat-output .msg-body em, .msg-body em {
+    font-style: italic;
+    color: #e6f0f5;
+}
+
+.markdown-body a, #chat-output .msg-body a, .msg-body a {
+    color: var(--vgt-cyan);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 2.5px;
+    text-decoration-color: rgba(85, 229, 255, 0.4);
+}
+
+.markdown-body a:hover, #chat-output .msg-body a:hover, .msg-body a:hover {
+    text-decoration-color: var(--vgt-cyan);
+}
+
+/* ── Lists ──────────────────────────────────────────────────────────────────
+   The marker is a position, not an ornament: no glow, no shadow, no coloured
+   text-shadow pretending to be depth. The previous markers carried a cyan
+   text-shadow, which made every bullet in a long list compete with the text. */
+#chat-output .msg-body ul,
+#chat-output .msg-body ol,
+.msg-body ul, .msg-body ol,
+.markdown-body ul, .markdown-body ol {
+    margin: 12px 0 16px 0 !important;
+    padding-left: 20px !important;
+    max-width: var(--content-measure);
+}
+
+#chat-output .msg-body li.chat-bullet-item,
+#chat-output .msg-body ul ul li,
+.msg-body li.chat-bullet-item,
+.msg-body ul ul li,
+.markdown-body li {
+    position: relative !important;
+    list-style: none !important;
+    padding-left: 18px !important;
+    margin-bottom: 7px !important;
+    color: var(--a-text-soft) !important;
+    font-size: var(--content-size-body) !important;
+    line-height: 1.62 !important;
+}
+
+#chat-output .msg-body li.chat-bullet-item::before,
+#chat-output .msg-body ul ul li::before,
+.msg-body li.chat-bullet-item::before,
+.msg-body ul ul li::before {
+    content: "" !important;
+    position: absolute !important;
+    left: 2px !important;
+    top: 0.58em !important;
+    width: 5px !important;
+    height: 5px !important;
+    border-radius: 50% !important;
+    background: rgba(85, 229, 255, 0.62) !important;
+    text-shadow: none !important;
+    font-size: 0 !important;
+    line-height: 0 !important;
+}
+
+/* Numbered items keep their number as the marker: it is information. */
+#chat-output .msg-body ol {
+    list-style: none !important;
+    counter-reset: vgt-ol;
+}
+
+#chat-output .msg-body ol > li,
+.msg-body ol > li,
+.markdown-body ol > li {
+    counter-increment: vgt-ol;
+    /* Without this the absolutely positioned counter resolves against an outer
+       container and the numbers are painted outside the message bubble. The
+       bullet rules below always set this; the ordered-list rule did not. */
+    position: relative !important;
+    list-style: none !important;
+    padding-left: 22px !important;
+    margin-bottom: 7px !important;
+    color: var(--a-text-soft) !important;
+    font-size: var(--content-size-body) !important;
+    line-height: 1.62 !important;
+}
+
+#chat-output .msg-body ol > li::before {
+    content: counter(vgt-ol) "." !important;
+    position: absolute !important;
+    left: 0 !important;
+    color: var(--a-text-micro) !important;
+    font-variant-numeric: tabular-nums;
+    font-weight: 650 !important;
+}
+
+/* The numbered "section header" list items the chat post-processor marks are
+   structural headings in disguise; they get heading weight, not bullet weight. */
+#chat-output .msg-body li.is-numbered-header {
+    padding-left: 26px !important;
+    margin: 22px 0 8px 0 !important;
+    font-weight: 650 !important;
+    color: var(--a-text) !important;
+}
+
+#chat-output .msg-body li.is-numbered-header::before {
+    background: none !important;
+    width: auto !important;
+    height: auto !important;
+    color: var(--vgt-cyan) !important;
+    font-size: 13px !important;
+    line-height: 1.5 !important;
+    font-weight: 700 !important;
+}
+
+/* ── Tables ─────────────────────────────────────────────────────────────────
+   A table is data, so it is set as data: tabular figures, a single header
+   rule, boundaries implied by rhythm rather than drawn on every cell. */
+#chat-output .msg-body table,
+.msg-body table,
+.markdown-body table,
+.cyber-table {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 16px 0 20px 0 !important;
+    border-collapse: collapse !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    font-size: 13px !important;
+    font-variant-numeric: tabular-nums;
+    table-layout: auto;
+}
+
+#chat-output .msg-body thead th,
+.msg-body thead th,
+.markdown-body thead th,
+.cyber-table thead th {
+    padding: 8px 14px 8px 0 !important;
+    border: 0 !important;
+    border-bottom: 1px solid var(--content-rule) !important;
+    background: transparent !important;
+    color: var(--a-text-micro) !important;
+    font-family: var(--font-sans) !important;
+    font-size: 11px !important;
+    font-weight: 700 !important;
+    /* Wide tracking belongs on a scanned column label. This is the register
+       the chrome identity was built for, and it is correct here. */
+    letter-spacing: 0.07em !important;
+    text-transform: uppercase !important;
+    text-align: left !important;
+    vertical-align: bottom !important;
+    white-space: nowrap;
+}
+
+#chat-output .msg-body tbody td,
+.msg-body tbody td,
+.markdown-body tbody td,
+.cyber-table tbody td {
+    padding: 10px 14px 10px 0 !important;
+    border: 0 !important;
+    border-bottom: 1px solid rgba(120, 190, 214, 0.09) !important;
+    background: transparent !important;
+    color: var(--a-text-soft) !important;
+    vertical-align: top !important;
+    line-height: 1.5 !important;
+}
+
+#chat-output .msg-body tbody tr:last-child td,
+.msg-body tbody tr:last-child td,
+.markdown-body tbody tr:last-child td {
+    border-bottom: 0 !important;
+}
+
+#chat-output .msg-body tbody tr:hover td,
+.msg-body tbody tr:hover td {
+    background: rgba(85, 229, 255, 0.035) !important;
+}
+
+/* The first column is usually the row's identity, so it gets the contrast and a
+   floor width: without one it wraps to two lines while the description column
+   sits half empty. */
+#chat-output .msg-body tbody td:first-child,
+.msg-body tbody td:first-child,
+.markdown-body tbody td:first-child {
+    color: var(--a-text) !important;
+    font-weight: 550 !important;
+    min-width: 12ch;
+    padding-right: 22px !important;
+}
+
+/* ── Code ───────────────────────────────────────────────────────────────────
+   Code is a different material from prose: monospace, quieter surface, no
+   glow. It is the one place monospace is correct in a content block. */
+.markdown-body code, #chat-output .msg-body code, .msg-body code,
+.gw-briefing-content code, .gw-report-reader-body code {
+    font-family: var(--font-mono) !important;
+    font-size: 0.87em !important;
+    padding: 1.5px 5px !important;
+    border-radius: 4px !important;
+    background: rgba(8, 20, 29, 0.72) !important;
+    border: 1px solid rgba(120, 190, 214, 0.14) !important;
+    color: #d7ecf5 !important;
+    text-shadow: none !important;
+}
+
+.markdown-body pre, #chat-output .msg-body pre, .msg-body pre,
+.gw-briefing-content pre, .gw-report-reader-body pre {
+    margin: 16px 0 18px 0 !important;
+    padding: 14px 16px !important;
+    border-radius: 8px !important;
+    background: rgba(5, 13, 20, 0.86) !important;
+    border: 1px solid rgba(120, 190, 214, 0.14) !important;
+    box-shadow: none !important;
+    overflow-x: auto;
+    max-width: 100%;
+}
+
+.markdown-body pre code, #chat-output .msg-body pre code, .msg-body pre code {
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+    font-size: 12.5px !important;
+    line-height: 1.6 !important;
+    color: #cfe3ec !important;
+}
+
+/* ── Quotes, rules, figures ────────────────────────────────────────────────── */
+.markdown-body blockquote, #chat-output .msg-body blockquote, .msg-body blockquote,
+.gw-briefing-content blockquote, .gw-report-reader-body blockquote {
+    margin: 16px 0 !important;
+    padding: 2px 0 2px 16px !important;
+    border-left: 2px solid rgba(85, 229, 255, 0.35) !important;
+    background: none !important;
+    color: var(--a-text-dim) !important;
+    font-style: italic;
+    max-width: var(--content-measure);
+}
+
+.markdown-body hr, #chat-output .msg-body hr, .msg-body hr,
+.gw-briefing-content hr, .gw-report-reader-body hr {
+    margin: 26px 0 !important;
+    border: 0 !important;
+    border-top: 1px solid var(--content-rule) !important;
+    background: none !important;
+    height: 0 !important;
+}
+
+.markdown-body img, #chat-output .msg-body img, .msg-body img {
+    max-width: 100%;
+    height: auto;
+    border-radius: 6px;
+}
+
+/* ── The chrome register is untouched and stays distinct ─────────────────────
+   Declared explicitly so the boundary is documented rather than implied:
+   these selectors are NOT in the content scope above, and a bare h2 outside a
+   content surface keeps the panel identity from style.css. */
+:is(.panel-title, .view-header h2, .msg-header, .release-badge, .section-label) {
+    font-family: var(--font-mono);
+}
+
+/* ── Reduced motion and print are part of the contract ─────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+    .markdown-body *, #chat-output .msg-body *, .msg-body * {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+    }
+}

@@ -1,11 +1,25 @@
+// STATUS: DIAMANT VGT SUPREME
+// Local-only imagery layer manager for the Cesium 3D globe.
+//
+// Every provider an operator can select maps to the Natural Earth II tileset
+// that ships inside the binary (see local_imagery.js). There is no ArcGIS,
+// CARTO, Bing/Ion or Google tile request: Aethel must stay usable fully offline.
+// Provider selection only changes the tone grade, never the data source.
+
 import { MAP_PROVIDERS } from './geo_scene_state.js';
+import {
+  createLocalImageryProvider,
+  createSameOriginHighResProvider,
+  styleLocalImageryLayer,
+  LOCAL_IMAGERY_LABEL,
+} from './local_imagery.js';
 
 export class GeoLayerManager {
   constructor(viewer, sceneState) {
     this.viewer = viewer;
     this.sceneState = sceneState;
     this.activeImageryLayer = null;
-    this.googleTileset = null;
+    this.highResImageryLayer = null;
     this.terrainProvider = null;
     this.qualityProfile = null;
   }
@@ -23,120 +37,63 @@ export class GeoLayerManager {
       C.RequestScheduler.maximumRequests = requestLimit;
       C.RequestScheduler.maximumRequestsPerServer = Math.max(2, Math.min(18, Math.ceil(requestLimit / 3)));
     }
-    if (this.googleTileset) {
-      this.googleTileset.maximumScreenSpaceError = profile.maximumScreenSpaceError;
-      this.googleTileset.dynamicScreenSpaceError = profile.dynamicScreenSpaceError === true;
-      this.googleTileset.preloadWhenHidden = false;
-      this.googleTileset.preloadFlightDestinations = profile.tilesQuality === 'high' || profile.tilesQuality === 'ultra';
-      this.googleTileset.skipLevelOfDetail = profile.tilesQuality !== 'ultra';
-      this.googleTileset.show = this.sceneState.mapProvider === MAP_PROVIDERS.GOOGLE_3D;
-    }
     this.viewer?.scene?.requestRender();
   }
 
-  async setMapProvider(providerKey, customApiKey = '') {
+  removeActiveImagery() {
+    if (this.highResImageryLayer && this.viewer) {
+      try {
+        this.viewer.imageryLayers.remove(this.highResImageryLayer, true);
+      } catch (_) {}
+    }
+    this.highResImageryLayer = null;
+    if (!this.activeImageryLayer || !this.viewer) {
+      this.activeImageryLayer = null;
+      return;
+    }
+    try {
+      this.viewer.imageryLayers.remove(this.activeImageryLayer, true);
+    } catch (_) {}
+    this.activeImageryLayer = null;
+  }
+
+  /** Layer 0 is guaranteed embedded Natural Earth II; Layer 1 overlays high-res same-origin tiles when online. */
+  async setMapProvider(providerKey = MAP_PROVIDERS.ARCGIS_SATELLITE) {
     if (!this.viewer || !window.Cesium) return false;
     const C = window.Cesium;
-
-    // 1. Remove previous imagery layer if any
-    if (this.activeImageryLayer) {
-      try {
-        this.viewer.imageryLayers.remove(this.activeImageryLayer, true);
-      } catch (_) {}
-      this.activeImageryLayer = null;
-    }
-
-    // 2. Hide Google 3D tileset if active
-    if (this.googleTileset) {
-      this.googleTileset.show = false;
-    }
+    const key = String(providerKey || MAP_PROVIDERS.ARCGIS_SATELLITE);
+    this.removeActiveImagery();
+    if (this.viewer.scene?.globe) this.viewer.scene.globe.show = true;
 
     try {
-      if (providerKey === MAP_PROVIDERS.GOOGLE_3D && (customApiKey || window.__GOOGLE_MAPS_API_KEY__)) {
-        const key = customApiKey || window.__GOOGLE_MAPS_API_KEY__;
-        C.GoogleMaps.defaultApiKey = key;
-        if (!this.googleTileset) {
-          this.googleTileset = await C.createGooglePhotorealistic3DTileset();
-          this.viewer.scene.primitives.add(this.googleTileset);
-        }
-        this.googleTileset.show = true;
-        if (this.qualityProfile) this.applyQualityProfile(this.qualityProfile);
-        this.viewer.scene.globe.show = false;
-        this.sceneState.setMapProvider(MAP_PROVIDERS.GOOGLE_3D, 'LIVE');
-        return true;
+      const baseProvider = await createLocalImageryProvider(C);
+      if (baseProvider) {
+        this.activeImageryLayer = this.viewer.imageryLayers.addImageryProvider(baseProvider, 0);
+        styleLocalImageryLayer(this.activeImageryLayer, key);
       }
-
-      this.viewer.scene.globe.show = true;
-
-      let imageryProvider = null;
-
-      if (providerKey === MAP_PROVIDERS.ARCGIS_SATELLITE || !providerKey) {
-        // Native ArcGIS MapServer / WebMercator Tiles
-        try {
-          imageryProvider = await C.ArcGisMapServerImageryProvider.fromUrl(
-            'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer',
-            { enablePickFeatures: false }
-          );
-        } catch (_) {
-          imageryProvider = new C.UrlTemplateImageryProvider({
-            url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-            tilingScheme: new C.WebMercatorTilingScheme(),
-            maximumLevel: 19,
-            credit: '© Esri, Maxar, Earthstar Geographics',
-          });
+      const highResProvider = createSameOriginHighResProvider(C, key);
+      if (highResProvider) {
+        this.highResImageryLayer = this.viewer.imageryLayers.addImageryProvider(highResProvider, this.activeImageryLayer ? 1 : 0);
+        if (key === MAP_PROVIDERS.CARTO_DARK) {
+          this.highResImageryLayer.brightness = 0.88;
+          this.highResImageryLayer.contrast = 1.12;
         }
-        this.sceneState.setMapProvider(MAP_PROVIDERS.ARCGIS_SATELLITE, 'LIVE');
-      } else if (providerKey === MAP_PROVIDERS.CARTO_DARK) {
-        imageryProvider = new C.UrlTemplateImageryProvider({
-          url: 'https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}.png',
-          subdomains: ['a', 'b', 'c', 'd'],
-          tilingScheme: new C.WebMercatorTilingScheme(),
-          maximumLevel: 19,
-          credit: '© CARTO, © OpenStreetMap contributors',
-        });
-        this.sceneState.setMapProvider(MAP_PROVIDERS.CARTO_DARK, 'LIVE');
-      } else if (providerKey === MAP_PROVIDERS.CARTO_VOYAGER) {
-        imageryProvider = new C.UrlTemplateImageryProvider({
-          url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
-          subdomains: ['a', 'b', 'c', 'd'],
-          tilingScheme: new C.WebMercatorTilingScheme(),
-          maximumLevel: 19,
-          credit: '© CARTO, © OpenStreetMap contributors',
-        });
-        this.sceneState.setMapProvider(MAP_PROVIDERS.CARTO_VOYAGER, 'LIVE');
-      } else if (providerKey === MAP_PROVIDERS.CESIUM_ION && C.Ion.defaultAccessToken) {
-        imageryProvider = await C.createWorldImageryAsync({
-          style: C.IonWorldImageryStyle.AERIAL_WITH_LABELS,
-        });
-        this.sceneState.setMapProvider(MAP_PROVIDERS.CESIUM_ION, 'LIVE');
+        this.sceneState.setMapProvider(key, 'LIVE');
+      } else if (baseProvider) {
+        this.sceneState.setMapProvider(key, 'LOCAL');
+        window.runtime?.LogInfo?.(`[MAP_STACK] ${LOCAL_IMAGERY_LABEL} · provider=${key}`);
       } else {
-        imageryProvider = new C.UrlTemplateImageryProvider({
-          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-          tilingScheme: new C.WebMercatorTilingScheme(),
-          maximumLevel: 19,
-        });
-        this.sceneState.setMapProvider(MAP_PROVIDERS.ARCGIS_SATELLITE, 'FALLBACK');
+        this.sceneState.setMapProvider(key, 'OFFLINE');
+        window.runtime?.LogWarning?.('[MAP_STACK] local imagery unavailable; vector-only globe');
       }
-
-      if (imageryProvider) {
-        this.activeImageryLayer = this.viewer.imageryLayers.addImageryProvider(imageryProvider, 0);
-      }
-
+      const hudLabel = document.getElementById('cesium-hud-provider');
+      if (hudLabel) hudLabel.textContent = `PROVIDER: ${key.replace(/_/g, ' ')}`;
       this.initTerrain();
       this.viewer.scene.requestRender();
-      return true;
-    } catch (err) {
-      console.warn('[MAP_STACK] Provider init error:', err);
-      try {
-        const fallback = new C.UrlTemplateImageryProvider({
-          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-          tilingScheme: new C.WebMercatorTilingScheme(),
-          maximumLevel: 19,
-        });
-        this.activeImageryLayer = this.viewer.imageryLayers.addImageryProvider(fallback, 0);
-        this.sceneState.setMapProvider(MAP_PROVIDERS.ARCGIS_SATELLITE, 'FALLBACK');
-        this.viewer.scene.requestRender();
-      } catch (_) {}
+      return Boolean(baseProvider || highResProvider);
+    } catch (error) {
+      console.warn('[MAP_STACK] local provider init error:', error);
+      this.sceneState.setMapProvider(key, 'OFFLINE');
       return false;
     }
   }
@@ -144,8 +101,7 @@ export class GeoLayerManager {
   async initTerrain() {
     if (!this.viewer || !window.Cesium) return;
     const C = window.Cesium;
-
-    // Use EllipsoidTerrainProvider for rock-solid stability
+    // Ellipsoid terrain keeps the 3D view stable without any terrain service.
     try {
       this.terrainProvider = new C.EllipsoidTerrainProvider();
       this.viewer.terrainProvider = this.terrainProvider;
@@ -153,17 +109,7 @@ export class GeoLayerManager {
   }
 
   destroy() {
-    if (this.viewer && this.activeImageryLayer) {
-      try {
-        this.viewer.imageryLayers.remove(this.activeImageryLayer, true);
-      } catch (_) {}
-      this.activeImageryLayer = null;
-    }
-    if (this.viewer && this.googleTileset) {
-      try {
-        this.viewer.scene.primitives.remove(this.googleTileset);
-      } catch (_) {}
-      this.googleTileset = null;
-    }
+    this.removeActiveImagery();
+    this.terrainProvider = null;
   }
 }

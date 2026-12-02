@@ -36,6 +36,11 @@ func (e *Engine) CreateTrip(trip *sphere.TripObject) (*sphere.TripObject, error)
 	if trip.Destination == "" {
 		return nil, errors.New("trip destination is required")
 	}
+	// Coordinates are optional. A pair that is present must be a real place; a half pair or
+	// an out-of-range value is refused instead of being stored as a plausible-looking point.
+	if err := ValidateOptionalCoordinates(trip.Latitude, trip.Longitude); err != nil {
+		return nil, err
+	}
 
 	if trip.ID == "" {
 		trip.ID = sphere.GenerateID("TRIP")
@@ -115,6 +120,11 @@ func (e *Engine) UpdateTrip(trip *sphere.TripObject) error {
 	if trip == nil || trip.ID == "" {
 		return errors.New("invalid trip object")
 	}
+	// Re-validated on every write: an update must not be the path that stores a coordinate
+	// the create path would have refused.
+	if err := ValidateOptionalCoordinates(trip.Latitude, trip.Longitude); err != nil {
+		return err
+	}
 	trip.UpdatedAt = time.Now().UTC()
 
 	// Calculate spent budget from flights and lodgings
@@ -169,6 +179,16 @@ func (e *Engine) DeleteTrip(id string) (bool, error) {
 
 // CorrelateGlobalWatchIntelligence checks active trips against given Global Watch risk events.
 func (e *Engine) CorrelateGlobalWatchIntelligence(tripID string, regionName string, signal string, severity string, confidence string) (*sphere.GlobalWatchImpact, error) {
+	regionName = strings.TrimSpace(regionName)
+	signal = strings.TrimSpace(signal)
+	if regionName == "" {
+		// An empty region made strings.Contains match every destination: the function
+		// then attached a fabricated "risk" to any trip. Refuse instead.
+		return nil, errors.New("region name is required for a Global Watch correlation")
+	}
+	if signal == "" {
+		return nil, errors.New("signal description is required for a Global Watch correlation")
+	}
 	trip, err := e.GetTrip(tripID)
 	if err != nil {
 		return nil, err
@@ -189,17 +209,25 @@ func (e *Engine) CorrelateGlobalWatchIntelligence(tripID string, regionName stri
 		return nil, nil // No geographical relevance
 	}
 
+	confidence = strings.TrimSpace(confidence)
+	if confidence == "" {
+		// No assessment was supplied. Saying "HIGH" here is exactly the fabrication
+		// this field is supposed to prevent.
+		confidence = sphere.ConfidenceUnassessed
+	}
+	severity = strings.TrimSpace(severity)
+
 	impact := sphere.GlobalWatchImpact{
-		AlertID:         fmt.Sprintf("ALERT-%d", time.Now().UnixNano()%1000000),
+		AlertID:         sphere.GenerateID("ALERT"),
 		Region:          regionName,
 		Signal:          signal,
 		Confidence:      confidence,
-		PotentialImpact: "Mögliche Flugverspätungen oder Einschränkungen am Reiseziel",
-		AffectedDates:   fmt.Sprintf("%s – %s", trip.StartDate, trip.EndDate),
-		SourceCount:     3,
+		PotentialImpact: "", // nobody assessed the impact; do not invent one
+		AffectedDates:   tripDateRange(trip.StartDate, trip.EndDate),
+		SourceCount:     0, // no sources were counted by this path
 		Severity:        severity,
 		DetectedAt:      time.Now().UTC(),
-		Dismissed:      false,
+		Dismissed:       false,
 	}
 
 	// Add impact to trip object and save
@@ -208,4 +236,24 @@ func (e *Engine) CorrelateGlobalWatchIntelligence(tripID string, regionName stri
 		return nil, err
 	}
 	return &impact, nil
+}
+
+// tripDateRange renders the trip's dates as a period, or the single known date, or "".
+// It must not turn two empty dates into " – ", which would read as a stated travel period.
+func tripDateRange(start, end string) string {
+	start = strings.TrimSpace(start)
+	end = strings.TrimSpace(end)
+	switch {
+	case start != "" && end != "":
+		if start == end {
+			return start
+		}
+		return start + " – " + end
+	case start != "":
+		return start
+	case end != "":
+		return end
+	default:
+		return ""
+	}
 }

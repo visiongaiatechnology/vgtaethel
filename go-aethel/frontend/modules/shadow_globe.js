@@ -1,10 +1,21 @@
 // STATUS: DIAMANT VGT SUPREME
 // Cesium command globe for SHADOW. All vectors remain evidence-bound.
+//
+// 3D never ends in a silent dark box: when Cesium/WebGL2 cannot initialise, the
+// shared Globe2DFallback renders the same evidence-bound regions and conflict
+// vectors on a local 2D canvas, with a visible diagnosis banner and a retry.
+// Imagery is the locally bundled Natural Earth II tileset: no CDN, no ArcGIS.
 
 import { generateArcPositions } from './geo_renderer/arc_geometry.js';
+import { createLocalImageryProvider, styleLocalImageryLayer } from './geo_renderer/local_imagery.js';
+import { useSameOriginCesiumWorkers } from './geo_renderer/local_worker_transport.js';
+import { Globe2DFallback, webglUnavailableReason } from './geo_renderer/globe_fallback.js';
+import { sceneFromShadow } from './geo_renderer/globe_fallback_scene.js';
+import { watchViewActivity, registerVisibilityPausable, isViewActive } from './perf_lifecycle.js';
 
 const MAX_LINKS = 80;
 const MAX_REGIONS = 160;
+const SHADOW_LOCAL_IMAGERY_KEY = 'ARCGIS_SATELLITE';
 
 function finiteCoordinate(value, minimum, maximum) {
     const numeric = Number(value);
@@ -29,11 +40,13 @@ function stableLinkID(link) {
 }
 
 export class ShadowCommandGlobe {
-    constructor(container, onSelect) {
+    constructor(container, onSelect, options = {}) {
         this.container = container;
         this.host = container.querySelector('#shadow-conflict-globe');
         this.onSelect = typeof onSelect === 'function' ? onSelect : () => {};
+        this.preferTacticalGlobe = options.preferTacticalGlobe !== false;
         this.viewer = null;
+        this.fallback = null;
         this.screenHandler = null;
         this.regions = [];
         this.links = [];
@@ -41,6 +54,8 @@ export class ShadowCommandGlobe {
         this.linkEntities = new Map();
         this.timer = null;
         this.initializing = null;
+        this.workerTransport = null;
+        this.renderLifecycleCleanup = [];
     }
 
     setData(regions, links) {
@@ -51,6 +66,7 @@ export class ShadowCommandGlobe {
             ? links.filter(link => Array.isArray(link.evidence_ids) && link.evidence_ids.length > 0).slice(0, MAX_LINKS)
             : [];
         if (this.viewer) this.sync();
+        else this.fallback?.setScene(sceneFromShadow(this.regions, this.links));
     }
 
     start() {
@@ -61,8 +77,12 @@ export class ShadowCommandGlobe {
             const visible = !document.hidden && !this.container.closest('.hidden');
             if (visible) {
                 await this.ensureViewer();
-                this.viewer?.resize();
-                this.viewer?.scene?.requestRender();
+                if (this.viewer) {
+                    this.viewer.resize();
+                    this.viewer.scene?.requestRender();
+                } else {
+                    this.fallback?.requestRender();
+                }
             }
             this.timer = window.setTimeout(tick, visible ? 1000 : 4000);
         };
@@ -74,8 +94,12 @@ export class ShadowCommandGlobe {
         this.timer = null;
     }
 
-    async ensureViewer() {
+    async ensureViewer(forceCesium = false) {
         if (this.viewer) return true;
+        if (!forceCesium && this.preferTacticalGlobe) {
+            this.showFallback('', { tactical: true });
+            return false;
+        }
         if (this.initializing) return this.initializing;
         this.initializing = this.initializeViewer();
         try { return await this.initializing; } finally { this.initializing = null; }
@@ -83,7 +107,22 @@ export class ShadowCommandGlobe {
 
     async initializeViewer() {
         const C = window.Cesium;
-        if (!C || !this.host) return false;
+        if (!C || !this.host) {
+            this.showFallback(C
+                ? 'Globe-Host #shadow-conflict-globe fehlt im DOM.'
+                : 'Cesium-Runtime nicht geladen (vendor/cesium/Cesium.js fehlt oder ist blockiert).');
+            return false;
+        }
+        const blocked = webglUnavailableReason();
+        if (blocked) {
+            window.runtime?.LogWarning?.(`[SHADOW_CESIUM] 3D nicht verfügbar, 2D-Fallback aktiv: ${blocked}`);
+            this.showFallback(blocked);
+            return false;
+        }
+        // Same transport gate as the Global Watch renderer: the shipped CSP
+        // (`worker-src 'self'`) blocks Cesium's blob: workers, which leaves the
+        // globe surface black. Use the shipped same-origin worker modules instead.
+        this.workerTransport = useSameOriginCesiumWorkers(C);
         try {
             this.viewer = new C.Viewer(this.host, {
                 animation: false, baseLayerPicker: false, baseLayer: false, fullscreenButton: false,
@@ -96,19 +135,32 @@ export class ShadowCommandGlobe {
             scene.globe.baseColor = C.Color.fromCssColorString('#080704');
             scene.globe.enableLighting = false;
             scene.globe.maximumScreenSpaceError = 3;
-            scene.highDynamicRange = true;
+            scene.highDynamicRange = false;
+            const canvas = scene.canvas;
+            if (canvas) {
+                const onLost = (ev) => {
+                    ev.preventDefault();
+                    const reason = 'WebGL2-GPU-Kontext verloren (White-Canvas verhindert) — 2D-Projektion aktiv.';
+                    setTimeout(() => {
+                        const gl = scene.context?._gl || canvas.getContext?.('webgl2');
+                        if (!gl || gl.isContextLost?.()) {
+                            this.destroy();
+                            this.showFallback(reason);
+                        }
+                    }, 900);
+                };
+                canvas.addEventListener('webglcontextlost', onLost);
+                this.renderLifecycleCleanup.push(() => canvas.removeEventListener('webglcontextlost', onLost));
+            }
             try {
-                const provider = await C.ArcGisMapServerImageryProvider.fromUrl(
-                    'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer',
-                    { enablePickFeatures: false },
-                );
-                const layer = this.viewer.imageryLayers.addImageryProvider(provider);
-                layer.brightness = 0.56;
-                layer.contrast = 1.16;
-                layer.saturation = 0.42;
-                layer.gamma = 0.86;
+                const provider = await createLocalImageryProvider(C);
+                if (provider) {
+                    const layer = this.viewer.imageryLayers.addImageryProvider(provider);
+                    styleLocalImageryLayer(layer, SHADOW_LOCAL_IMAGERY_KEY);
+                    window.runtime?.LogInfo?.('[SHADOW_CESIUM] imagery: local Natural Earth II (offline)');
+                }
             } catch (error) {
-                window.runtime?.LogWarning?.(`[SHADOW_CESIUM] imagery degraded: ${String(error)}`);
+                window.runtime?.LogWarning?.(`[SHADOW_CESIUM] local imagery degraded: ${String(error)}`);
             }
             this.viewer.camera.setView({
                 destination: C.Cartesian3.fromDegrees(15, 28, 12500000),
@@ -129,12 +181,85 @@ export class ShadowCommandGlobe {
                     : Number(value.longitude);
                 this.viewer.camera.flyTo({ destination: C.Cartesian3.fromDegrees(lon, lat, 850000), duration: 1.25 });
             }, C.ScreenSpaceEventType.LEFT_CLICK);
+            this.destroyFallback();
+            this.bindRenderLifecycle();
             this.sync();
             return true;
         } catch (error) {
-            window.runtime?.LogError?.(`[SHADOW_CESIUM] ${error instanceof Error ? error.message : String(error)}`);
+            const message = error instanceof Error ? error.message : String(error);
+            window.runtime?.LogError?.(`[SHADOW_CESIUM] ${message}`);
             this.destroy();
+            this.showFallback(`Cesium-Viewer-Initialisierung fehlgeschlagen: ${message}`);
             return false;
+        }
+    }
+
+    /**
+     * Mount/refresh the shared 2D fallback. Idempotent: a retry only updates the
+     * diagnosis text instead of stacking a second canvas.
+     */
+    showFallback(reason, opts = {}) {
+        if (!this.host) return null;
+        const tactical = opts.tactical === true || (!reason && this.preferTacticalGlobe);
+        const diagnosis = tactical
+            ? 'SHADOW TACTICAL GLOBE // LOCAL PROJECTION AKTIV'
+            : (String(reason || '').trim() || webglUnavailableReason() || 'Cesium-3D-Initialisierung fehlgeschlagen.');
+        if (!this.fallback) {
+            this.fallback = new Globe2DFallback(this.host, {
+                onSelect: selection => this.onSelect(selection),
+                onRetry: () => this.retryViewer(),
+                tacticalMode: tactical,
+                labels: true,
+                rotationY: -15 * Math.PI / 180,
+                latitude: 28,
+                scale: 1.05,
+            });
+        }
+        this.fallback.mount(diagnosis);
+        this.fallback.setScene(sceneFromShadow(this.regions, this.links));
+        return this.fallback;
+    }
+
+    destroyFallback() {
+        if (!this.fallback) return;
+        this.fallback.destroy();
+        this.fallback = null;
+    }
+
+    async retryViewer() {
+        this.viewer = null;
+        const ok = await this.ensureViewer(true);
+        if (ok) this.destroyFallback();
+        return ok;
+    }
+
+    /**
+     * Stop the Cesium render loop while the SHADOW view is inactive or the
+     * window is hidden (shared perf lifecycle). A display:none WebGL loop is
+     * pure waste and would drag the whole shell's frame budget down.
+     */
+    bindRenderLifecycle() {
+        this.unbindRenderLifecycle();
+        const view = document.getElementById('view-shadow') || this.container;
+        const stopRender = () => {
+            if (this.viewer) this.viewer.useDefaultRenderLoop = false;
+        };
+        const startRender = () => {
+            if (!this.viewer) return;
+            this.viewer.useDefaultRenderLoop = true;
+            this.viewer.resize();
+            this.viewer.scene?.requestRender?.();
+        };
+        this.renderLifecycleCleanup.push(
+            watchViewActivity(view, { onActive: startRender, onInactive: stopRender }),
+            registerVisibilityPausable({ pause: stopRender, resume: startRender }),
+        );
+        if (!isViewActive(view)) stopRender();
+    }
+
+    unbindRenderLifecycle() {
+        for (const unsubscribe of this.renderLifecycleCleanup.splice(0)) {
+            try { unsubscribe(); } catch (_) {}
         }
     }
 
@@ -212,6 +337,8 @@ export class ShadowCommandGlobe {
 
     destroy() {
         this.stop();
+        this.unbindRenderLifecycle();
+        this.destroyFallback();
         if (this.screenHandler && !this.screenHandler.isDestroyed()) this.screenHandler.destroy();
         this.screenHandler = null;
         if (this.viewer && !this.viewer.isDestroyed()) this.viewer.destroy();

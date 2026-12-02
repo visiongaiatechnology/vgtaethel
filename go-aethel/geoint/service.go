@@ -2,29 +2,30 @@ package geoint
 
 import (
 	"context"
+	"go-aethel/security"
 	"log"
 	"sync"
 	"time"
 
-	"go-aethel/osint"
 	"go-aethel/intelligence"
+	"go-aethel/osint"
 )
 
 // GeoIntService is the master GEOINT engine service in Aethel
 type GeoIntService struct {
-	bus         *GeoEntityBus
-	aircraft    *AircraftCollector
-	satellites  *SatelliteCollector
-	vessels     *VesselCollector
-	cctv        *CCTVCollector
-	hazards     *HazardsCollector
-	correlation *CorrelationEngine
-	shadow      *ShadowGeoAdapter
+	bus          *GeoEntityBus
+	aircraft     *AircraftCollector
+	satellites   *SatelliteCollector
+	vessels      *VesselCollector
+	cctv         *CCTVCollector
+	hazards      *HazardsCollector
+	correlation  *CorrelationEngine
+	shadow       *ShadowGeoAdapter
 	intelligence *IntelligenceGeoAdapter
-	ctx         context.Context
-	cancel      context.CancelFunc
-	mu          sync.Mutex
-	running     bool
+	ctx          context.Context
+	cancel       context.CancelFunc
+	mu           sync.Mutex
+	running      bool
 }
 
 func (s *GeoIntService) AttachIntelligence(store *intelligence.Store) {
@@ -128,9 +129,10 @@ func (s *GeoIntService) Start(parentCtx context.Context) {
 	s.mu.Unlock()
 
 	log.Println("🛰️ AETHEL GEOINT :: ENGINE STARTED")
+	s.vessels.SetPublicAISFeedEnabled(true)
 
 	// Immediate initial load
-	go func() {
+	go security.ProtectBackgroundTask("geoint.initial_load", func() {
 		ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 		defer cancel()
 		_, _ = s.cctv.Refresh(ctx)
@@ -140,37 +142,37 @@ func (s *GeoIntService) Start(parentCtx context.Context) {
 		_, _ = s.aircraft.Refresh(ctx)
 		s.correlation.AnalyzeCrossModalPatterns(ctx)
 		s.syncShadow()
-	}()
+	})
 
 	// 1. Fast loop: Aircraft (every 30s)
-	go s.runWorker(30*time.Second, func(ctx context.Context) {
+	go s.runWorker("aircraft", 30*time.Second, func(ctx context.Context) {
 		_, _ = s.aircraft.Refresh(ctx)
 	})
 
 	// 2. Medium loop: AIS Vessels & Hazards (every 60s)
-	go s.runWorker(60*time.Second, func(ctx context.Context) {
+	go s.runWorker("vessels_hazards", 60*time.Second, func(ctx context.Context) {
 		_, _ = s.vessels.Refresh(ctx)
 		_, _ = s.hazards.Refresh(ctx)
 	})
 
 	// 3. Correlation loop (every 90s)
-	go s.runWorker(90*time.Second, func(ctx context.Context) {
+	go s.runWorker("correlation", 90*time.Second, func(ctx context.Context) {
 		s.correlation.AnalyzeCrossModalPatterns(ctx)
 	})
 
 	// SHADOW projection is local and never invokes collection or an AI model.
-	go s.runWorker(30*time.Second, func(_ context.Context) {
+	go s.runWorker("shadow_projection", 30*time.Second, func(_ context.Context) {
 		s.syncShadow()
 		s.bus.PruneStale(time.Now().UTC())
 	})
 
 	// 4. Satellite positions are propagated locally; network TLE refresh remains cached for six hours.
-	go s.runWorker(10*time.Second, func(ctx context.Context) {
+	go s.runWorker("satellites", 10*time.Second, func(ctx context.Context) {
 		_, _ = s.satellites.Refresh(ctx)
 	})
 
 	// 5. Static public CCTV catalog refresh.
-	go s.runWorker(10*time.Minute, func(ctx context.Context) {
+	go s.runWorker("cctv_catalog", 10*time.Minute, func(ctx context.Context) {
 		_, _ = s.cctv.Refresh(ctx)
 	})
 }
@@ -202,7 +204,10 @@ func (s *GeoIntService) Stop() {
 	log.Println("🔴 AETHEL GEOINT :: ENGINE STOPPED")
 }
 
-func (s *GeoIntService) runWorker(interval time.Duration, task func(ctx context.Context)) {
+// runWorker runs one named collector loop. Every iteration passes through the
+// supervised background boundary: a defect in one collector must never take the
+// application down, and the ticker keeps running afterwards.
+func (s *GeoIntService) runWorker(name string, interval time.Duration, task func(ctx context.Context)) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -211,9 +216,11 @@ func (s *GeoIntService) runWorker(interval time.Duration, task func(ctx context.
 		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
-			ctx, cancel := context.WithTimeout(s.ctx, 45*time.Second)
-			task(ctx)
-			cancel()
+			security.ProtectBackgroundTask("geoint."+name, func() {
+				ctx, cancel := context.WithTimeout(s.ctx, 45*time.Second)
+				defer cancel()
+				task(ctx)
+			})
 		}
 	}
 }

@@ -98,6 +98,20 @@ type CoderDiff struct {
 	Truncated bool            `json:"truncated"`
 }
 
+// CoderVerification is the operator-facing verification observation of a run. It
+// is derived from the durable run steps by the same classifier the completion
+// contract enforces (agent.ObserveRunVerification), so the panel and the rejection
+// can never disagree about whether a build/test observation exists.
+type CoderVerification struct {
+	// Status is NOT_REQUIRED, UNVERIFIED, PASSED or FAILED.
+	Status     string     `json:"status"`
+	Required   bool       `json:"required"`
+	Command    string     `json:"command,omitempty"`
+	Output     string     `json:"output,omitempty"`
+	StepID     string     `json:"step_id,omitempty"`
+	ObservedAt *time.Time `json:"observed_at,omitempty"`
+}
+
 type CoderSession struct {
 	SessionID         string                     `json:"session_id"`
 	RunID             string                     `json:"run_id,omitempty"`
@@ -121,6 +135,7 @@ type CoderSession struct {
 	BranchFiles       []CoderChangedFile         `json:"branch_files"`
 	Stats             CoderStats                 `json:"stats"`
 	ValidationResults []CoderValidationResult    `json:"validation_results"`
+	Verification      CoderVerification          `json:"verification"`
 	Warnings          []string                   `json:"warnings"`
 	BaselineChanges   map[string]string          `json:"baseline_changes,omitempty"`
 	BaselineFiles     map[string]FileFingerprint `json:"baseline_files,omitempty"`

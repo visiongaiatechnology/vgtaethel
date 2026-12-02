@@ -63,7 +63,24 @@ func HandleMailMessages(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "mailbox synchronization failed", http.StatusBadGateway)
 		return
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"messages": messages})
+	// Threads are grouped only by explicit In-Reply-To/Message-ID evidence (see
+	// mailbox.GroupThreads); the flat list stays in the response for existing consumers.
+	_ = json.NewEncoder(w).Encode(map[string]any{"messages": messages, "threads": mailbox.GroupThreads(messages)})
+}
+
+// mailMessageService is the narrow read contract the message endpoint needs. The real
+// implementation dials IMAP; tests inject a fake so the wire contract and the refusal paths
+// are testable without an account or a network.
+type mailMessageService interface {
+	GetMessage(folder string, uid uint32) (mailbox.StoredMessage, error)
+}
+
+// mailMessageServiceFactory is replaceable in tests.
+var mailMessageServiceFactory = func() (mailMessageService, bool) {
+	if mailbox.SharedService == nil {
+		return nil, false
+	}
+	return mailbox.SharedService, true
 }
 
 func HandleMailMessage(w http.ResponseWriter, r *http.Request) {
@@ -72,8 +89,8 @@ func HandleMailMessage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	service := mailbox.SharedService
-	if service == nil {
+	service, available := mailMessageServiceFactory()
+	if !available || service == nil {
 		http.Error(w, "mail service unavailable", http.StatusServiceUnavailable)
 		return
 	}

@@ -171,43 +171,63 @@ func TestSdoProxyCacheTTLIsAtLeastTwentyMinutes(t *testing.T) {
 	}
 }
 
-func TestHandleSdoImageProxy_LiveFetchIfNetwork(t *testing.T) {
-	// Live GSFC fetch — skip soft-fail is not used; record outcome via t.Log for evidence.
-	// If network is blocked, assert only that we map correctly and the handler returns a gateway error (not 200 empty).
-	req := httptest.NewRequest(http.MethodGet, "/v1/space/sdo_image?channel=193", nil)
+// TestHandleSdoImageProxy_FetchesFromLoopbackUpstream proves the proxy contract with
+// a loopback httptest server: the test never touches the external network.
+func TestHandleSdoImageProxy_FetchesFromLoopbackUpstream(t *testing.T) {
+	upstreamBody := make([]byte, 2048)
+	for index := range upstreamBody {
+		upstreamBody[index] = 0xFF
+	}
+	hits := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/assets/img/latest/latest_1024_0193.jpg") {
+			http.NotFound(w, r)
+			return
+		}
+		hits++
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(upstreamBody)
+	}))
+	defer server.Close()
+
+	originalBase := sdoUpstreamBase
+	sdoUpstreamBase = server.URL + "/assets/img/latest/"
+	defer func() { sdoUpstreamBase = originalBase }()
+	sdoCacheMu.Lock()
+	sdoCache = map[string]sdoCacheEntry{}
+	sdoCacheMu.Unlock()
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/space/sdo_image?channel=193&refresh=1", nil)
 	rec := httptest.NewRecorder()
 	HandleSdoImageProxy(rec, req)
 
-	ct := rec.Header().Get("Content-Type")
-	body := rec.Body.Bytes()
-	t.Logf("live SDO proxy channel=193 status=%d content-type=%q bytes=%d upstream=%q",
-		rec.Code, ct, len(body), rec.Header().Get("X-SDO-Upstream"))
-
-	if rec.Code == http.StatusOK {
-		if !strings.HasPrefix(strings.ToLower(ct), "image/") {
-			t.Fatalf("success response must be image/* content-type, got %q", ct)
-		}
-		if len(body) < 1024 {
-			t.Fatalf("success image body must be >1KB, got %d bytes", len(body))
-		}
-		// Upstream header must show fixed assets path
-		up := rec.Header().Get("X-SDO-Upstream")
-		if !strings.Contains(up, "/assets/img/latest/latest_1024_0193.jpg") {
-			t.Fatalf("X-SDO-Upstream not the GSFC latest path: %q", up)
-		}
-		return
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if contentType := rec.Header().Get("Content-Type"); !strings.HasPrefix(strings.ToLower(contentType), "image/") {
+		t.Fatalf("content-type = %q, want image/*", contentType)
+	}
+	if rec.Body.Len() != len(upstreamBody) {
+		t.Fatalf("body bytes = %d, want upstream frame size %d", rec.Body.Len(), len(upstreamBody))
+	}
+	if upstream := rec.Header().Get("X-SDO-Upstream"); !strings.Contains(upstream, "/assets/img/latest/latest_1024_0193.jpg") {
+		t.Fatalf("X-SDO-Upstream not the GSFC latest path: %q", upstream)
+	}
+	if hits != 1 {
+		t.Fatalf("upstream hits = %d, want 1", hits)
 	}
 
-	// Network unavailable: must be 502 (or context), never a silent 200 with empty body.
-	if rec.Code == http.StatusOK {
-		t.Fatal("unreachable")
+	// Second request without refresh must be served from the process cache.
+	req = httptest.NewRequest(http.MethodGet, "/v1/space/sdo_image?channel=193", nil)
+	rec = httptest.NewRecorder()
+	HandleSdoImageProxy(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cached status = %d", rec.Code)
 	}
-	if rec.Code != http.StatusBadGateway && rec.Code != http.StatusRequestTimeout {
-		// Still prove mapping is correct independent of network.
-		url, ok := ResolveSdoImageURL("193")
-		if !ok || !strings.Contains(url, "assets/img/latest/latest_1024_0193.jpg") {
-			t.Fatalf("fallback mapping broken for 193: ok=%v url=%q", ok, url)
-		}
-		t.Logf("network/env blocked live GSFC (status=%d); URL map still valid: %s", rec.Code, url)
+	if cacheHeader := rec.Header().Get("X-SDO-Cache"); cacheHeader != "HIT" {
+		t.Fatalf("cache header = %q, want HIT", cacheHeader)
+	}
+	if hits != 1 {
+		t.Fatalf("upstream hits after cache hit = %d, want 1", hits)
 	}
 }

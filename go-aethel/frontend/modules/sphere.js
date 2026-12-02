@@ -14,7 +14,7 @@ export function sanitizeRichText(html) {
     const doc = parser.parseFromString(html, "text/html");
     
     const allowedTags = new Set([
-        "h1", "h2", "h3", "p", "b", "i", "u", "ul", "ol", "li", "br", "div", "span", "strong", "em", "table", "thead", "tbody", "tr", "th", "td", "blockquote", "code", "pre"
+        "h1", "h2", "h3", "p", "b", "i", "u", "ul", "ol", "li", "br", "hr", "div", "span", "strong", "em", "table", "thead", "tbody", "tr", "th", "td", "blockquote", "code", "pre"
     ]);
     
     const cleanNode = (node) => {
@@ -132,17 +132,6 @@ export function exportSphereDocument(format) {
     return pack;
 }
 
-export function populateNotesApp(body) {
-    if (!body) return;
-    const ta = document.createElement('textarea');
-    ta.className = 'sphere-notes-area';
-    ta.placeholder = 'Scratch notes — lokal im Browser (nicht Nexus).';
-    ta.value = localStorage.getItem('aethel_sphere_notes') || '';
-    ta.style.cssText = 'width:100%;height:100%;min-height:200px;resize:none;background:rgba(0,0,0,0.35);border:1px solid rgba(255,255,255,0.08);color:#fff;padding:12px;font:12px/1.5 var(--font-mono);border-radius:8px;';
-    ta.addEventListener('input', () => localStorage.setItem('aethel_sphere_notes', ta.value));
-    body.appendChild(ta);
-}
-
 export function setupSphereWorkspace() {
     setupSphere2();
 }
@@ -156,7 +145,6 @@ window.sanitizeRichText = sanitizeRichText;
 window.htmlToMarkdownRough = htmlToMarkdownRough;
 window.buildSphereDocumentExport = buildSphereDocumentExport;
 window.exportSphereDocument = exportSphereDocument;
-window.populateNotesApp = populateNotesApp;
 window.makeDraggable = makeDraggable;
 window.makeResizable = makeResizable;
 window.focusWindow = focusWindow;

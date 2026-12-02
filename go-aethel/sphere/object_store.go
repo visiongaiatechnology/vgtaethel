@@ -6,15 +6,13 @@ package sphere
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
+	"go-aethel/security"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
-
-	"go-aethel/security"
 )
 
 // ObjectStore manages all persisted Sphere objects and desktop state.
@@ -24,6 +22,53 @@ type ObjectStore struct {
 	objects  map[string]*SphereObject
 	state    DesktopWorkspaceState
 	isLoaded bool
+	// Persistence is serialised separately from state so a disk write never runs
+	// while the store lock is held. Sphere objects grow with every saved document,
+	// plan and trip, so holding the lock across the write made every Sphere read —
+	// including the agent's own sphere_* tools — wait for the disk.
+	persistMu         sync.Mutex
+	revision          uint64
+	persistedRevision uint64
+	// eventSink receives a KernelEvent for every committed mutation (SPH-015). It is set by
+	// the kernel and read on each write; a store nobody connected to simply has no sink.
+	sinkMu    sync.RWMutex
+	eventSink func(KernelEvent)
+}
+
+// SetEventSink connects the store to an event consumer. Passing nil disconnects it.
+func (s *ObjectStore) SetEventSink(sink func(KernelEvent)) {
+	s.sinkMu.Lock()
+	defer s.sinkMu.Unlock()
+	s.eventSink = sink
+}
+
+// emit delivers one event to the connected sink. The sink is read under its own lock so a
+// write never runs user callback code while holding the store lock.
+func (s *ObjectStore) emit(event KernelEvent) {
+	s.sinkMu.RLock()
+	sink := s.eventSink
+	s.sinkMu.RUnlock()
+	if sink == nil {
+		return
+	}
+	sink(event)
+}
+
+// ObjectCounts reports how many objects are live and how many are tombstones.
+//
+// It counts instead of listing: a health endpoint must not clone every document in the
+// workspace just to say how many exist.
+func (s *ObjectStore) ObjectCounts() (live int, deleted int) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, obj := range s.objects {
+		if obj.DeletedAt != nil {
+			deleted++
+			continue
+		}
+		live++
+	}
+	return live, deleted
 }
 
 // NewObjectStore initializes a store rooted in the secure workspace.
@@ -88,20 +133,40 @@ func (s *ObjectStore) loadFromDisk() error {
 	return nil
 }
 
-// saveObjectsAtomic writes all in-memory objects to disk atomically.
-func (s *ObjectStore) saveObjectsAtomic() error {
+// encodeObjectsLocked serialises every stored object and stamps it with the next
+// revision. The caller must hold the store lock. No I/O happens here.
+func (s *ObjectStore) encodeObjectsLocked() ([]byte, uint64, error) {
 	list := make([]*SphereObject, 0, len(s.objects))
 	for _, obj := range s.objects {
 		list = append(list, obj)
 	}
-
-	data, err := json.MarshalIndent(list, "", "  ")
+	// Compact JSON: this file is machine state rewritten on every mutation, and
+	// indentation roughly doubles the bytes written for no reader benefit.
+	// Existing indented files still load.
+	data, err := json.Marshal(list)
 	if err != nil {
-		return fmt.Errorf("failed to serialize sphere objects: %w", err)
+		return nil, 0, fmt.Errorf("failed to serialize sphere objects: %w", err)
 	}
+	s.revision++
+	return data, s.revision, nil
+}
 
-	targetFile := filepath.Join(s.baseDir, "sphere_objects.json")
-	return writeAtomic(targetFile, data)
+// persistObjects writes an encoded snapshot without the store lock.
+//
+// Writes are serialised and ordered by revision: a converted caller releases the
+// store lock before writing, so two saves can arrive out of order and an older
+// snapshot must never overwrite a newer one.
+func (s *ObjectStore) persistObjects(data []byte, revision uint64) error {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	if revision <= s.persistedRevision {
+		return nil
+	}
+	if err := writeAtomic(filepath.Join(s.baseDir, "sphere_objects.json"), data); err != nil {
+		return err
+	}
+	s.persistedRevision = revision
+	return nil
 }
 
 // saveStateAtomic writes the desktop workspace state to disk atomically.
@@ -158,147 +223,4 @@ func writeAtomic(targetFile string, data []byte) error {
 		}
 	}
 	return nil
-}
-
-// Put stores or updates a SphereObject.
-func (s *ObjectStore) Put(obj *SphereObject) error {
-	if obj == nil {
-		return errors.New("cannot store nil object")
-	}
-	if err := obj.Validate(); err != nil {
-		return err
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	now := time.Now().UTC()
-	if existing, exists := s.objects[obj.ID]; exists {
-		obj.CreatedAt = existing.CreatedAt
-		obj.Version = existing.Version + 1
-	} else {
-		if obj.CreatedAt.IsZero() {
-			obj.CreatedAt = now
-		}
-		obj.Version = 1
-	}
-	obj.UpdatedAt = now
-
-	s.objects[obj.ID] = obj
-	return s.saveObjectsAtomic()
-}
-
-// Get retrieves a SphereObject by its ID.
-func (s *ObjectStore) Get(id string) (*SphereObject, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	obj, exists := s.objects[id]
-	if !exists {
-		return nil, false
-	}
-	// Return a copy to avoid caller mutation without Put()
-	copyObj := *obj
-	return &copyObj, true
-}
-
-// Delete removes a SphereObject by its ID.
-func (s *ObjectStore) Delete(id string) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if _, exists := s.objects[id]; !exists {
-		return false, nil
-	}
-	delete(s.objects, id)
-	err := s.saveObjectsAtomic()
-	return true, err
-}
-
-// List returns all objects optionally filtered by type, desktop, or tag.
-func (s *ObjectStore) List(filterType ObjectType, filterDesktop VirtualDesktop, filterTag string) []*SphereObject {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	result := make([]*SphereObject, 0, len(s.objects))
-	for _, obj := range s.objects {
-		if filterType != "" && obj.Type != filterType {
-			continue
-		}
-		if filterDesktop != "" && obj.Desktop != "" && obj.Desktop != filterDesktop {
-			continue
-		}
-		if filterTag != "" {
-			matched := false
-			for _, tag := range obj.Tags {
-				if strings.EqualFold(tag, filterTag) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				continue
-			}
-		}
-		copyObj := *obj
-		result = append(result, &copyObj)
-	}
-	return result
-}
-
-// Search performs a case-insensitive search across title, summary, and tags.
-func (s *ObjectStore) Search(query string, limit int) []*SphereObject {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return s.List("", "", "")
-	}
-	if limit <= 0 || limit > 100 {
-		limit = 30
-	}
-
-	result := make([]*SphereObject, 0, limit)
-	for _, obj := range s.objects {
-		if len(result) >= limit {
-			break
-		}
-		titleMatch := strings.Contains(strings.ToLower(obj.Title), q)
-		summaryMatch := strings.Contains(strings.ToLower(obj.Summary), q)
-		tagMatch := false
-		for _, tag := range obj.Tags {
-			if strings.Contains(strings.ToLower(tag), q) {
-				tagMatch = true
-				break
-			}
-		}
-
-		if titleMatch || summaryMatch || tagMatch {
-			copyObj := *obj
-			result = append(result, &copyObj)
-		}
-	}
-	return result
-}
-
-// GetWorkspaceState returns the current desktop layout state.
-func (s *ObjectStore) GetWorkspaceState() DesktopWorkspaceState {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.state
-}
-
-// SaveWorkspaceState updates the current desktop layout state.
-func (s *ObjectStore) SaveWorkspaceState(state DesktopWorkspaceState) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if state.Windows == nil {
-		state.Windows = make(map[string]DesktopWindowState)
-	}
-	if state.ActiveDesktop == "" {
-		state.ActiveDesktop = DesktopPersonal
-	}
-	s.state = state
-	return s.saveStateAtomic()
 }

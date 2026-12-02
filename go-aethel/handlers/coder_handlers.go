@@ -16,7 +16,29 @@ import (
 
 var coderSessions *coder.Manager
 
-func InitCoderManager(manager *coder.Manager) { coderSessions = manager }
+// InitCoderManager wires the coder session store and the bounded repository
+// context provider. The provider lives in the handlers package because only this
+// layer knows which project the operator currently has open: the agent contract
+// asks for a context by root, and a run that names a different root than the
+// active VGT Code project is refused instead of reading an arbitrary directory.
+func InitCoderManager(manager *coder.Manager) {
+	coderSessions = manager
+	agent.SetVGTRepositoryContextBuilder(coderRepositoryContextBlock)
+}
+
+// coderRepositoryContextBlock is the registered provider. It fails visible for
+// every denial: the rendered block names the active root and states why no
+// snapshot was produced, so the model cannot mistake a refusal for a clean repo.
+func coderRepositoryContextBlock(projectRoot string) string {
+	activeRoot, err := currentCodeWorkspaceRoot()
+	if err != nil {
+		return coder.ProjectContextRefusal(projectRoot, "no VGT Code project is currently open for the operator")
+	}
+	if !sameCanonicalPath(activeRoot, projectRoot) {
+		return coder.ProjectContextRefusal(projectRoot, "the run root does not match the operator's active VGT Code project")
+	}
+	return coder.RepositoryContextPrompt(projectRoot)
+}
 
 type coderStartRequest struct {
 	Request           string  `json:"request"`
@@ -149,9 +171,12 @@ func startCoderSession(w http.ResponseWriter, r *http.Request) {
 	if budget <= 0 {
 		budget = spec.DefaultRunBudget
 	}
+	// A repository coding objective needs a durable budget long enough to
+	// inspect, patch and verify. The previous 16-turn default paused real work
+	// halfway through, which the operator perceived as an abort.
 	maxTurns := request.MaxTurns
 	if maxTurns < 4 {
-		maxTurns = 16
+		maxTurns = defaultCoderMaxTurns
 	}
 	run, err := state.runs.Create(agent.CreateRunRequest{Objective: objective, ProfileID: "developer", ModelID: worker, OrchestratorModelID: orchestrator, ReasoningEffort: request.ReasoningEffort, Mode: "vgt_code", SystemPrompt: request.SystemPrompt, AgentMessages: messages, MaxAgentTurns: maxTurns, CostBudgetUSD: budget, Steps: []agent.RunStep{{Kind: agent.RunStepPlan, Title: "Repository analysieren und Implementierungsplan erstellen"}}})
 	if err != nil {
@@ -176,6 +201,16 @@ func startCoderSession(w http.ResponseWriter, r *http.Request) {
 	go agent.DriveChatAgentRun(run.ID, false)
 }
 
+// coderStallThreshold is the operator-facing watchdog window for a coding run.
+// It is measured against the run liveness heartbeat, never against the last
+// durable state change: a provider inference legitimately runs for minutes
+// without writing a step, and cancelling it would destroy working context.
+const coderStallThreshold = 25 * time.Minute
+
+// defaultCoderMaxTurns is the durable turn budget of a VGT Code session. It is
+// capped by the run engine's safety boundary.
+const defaultCoderMaxTurns = 48
+
 func syncCoderSession(sessionID string) (coder.CoderSession, error) {
 	session, ok := coderSessions.Get(sessionID)
 	if !ok {
@@ -191,7 +226,7 @@ func syncCoderSession(sessionID string) (coder.CoderSession, error) {
 	if !ok {
 		return session, nil
 	}
-	if run.Status == agent.RunRunning && time.Since(run.UpdatedAt) >= 8*time.Minute {
+	if run.Status == agent.RunRunning && time.Since(state.runs.Liveness(run.ID)) >= coderStallThreshold {
 		if stopped, cancelErr := state.runs.Cancel(run.ID); cancelErr == nil {
 			run = stopped
 		}

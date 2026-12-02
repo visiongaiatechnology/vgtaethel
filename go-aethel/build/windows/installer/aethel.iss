@@ -1,43 +1,63 @@
 ; STATUS: DIAMANT VGT SUPREME
-#define AppName "VGT AETHEL"
+; Module: go-aethel/build/windows/installer/aethel.iss
+; Purpose: Inno Setup installer for VGT AETHEL.
+;
+; Built by .github/workflows/windows-release.yml with
+;   ISCC.exe "/DAppVersion=$env:AETHEL_VERSION" build\windows\installer\aethel.iss
+; The fallback keeps a local double-click build working and is the marker
+; TestReleaseIdentityIsConsistent asserts against, so the installer, wails.json and
+; system/product.go cannot drift apart without a red test.
 #ifndef AppVersion
-  #define AppVersion "1.0.0-beta.4"
+  #define AppVersion "5.0.0-beta.1"
 #endif
-#define AppPublisher "VisionGaiaTechnology"
+
+#define AppName "VGT AETHEL"
 #define AppExeName "AETHEL.exe"
+#define AppPublisher "VGT"
+#define AppComments "AETHEL V5.0 - Sovereign Intelligence Operator OS"
+
+; Source files live in build\bin, two levels above this script.
+#define AppSourceDir "..\..\bin"
 
 [Setup]
-AppId={{CE51F42C-038E-4B40-A8D5-4398587BC604}
+AppId={{6C0C63F1-4E2B-4E0A-9E4A-7B4E1E8D5C31}
 AppName={#AppName}
 AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
-DefaultDirName={autopf}\VisionGaiaTechnology\AETHEL
+AppComments={#AppComments}
+DefaultDirName={autopf}\VGT\{#AppName}
 DefaultGroupName={#AppName}
-UninstallDisplayIcon={app}\{#AppExeName}
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
-PrivilegesRequired=lowest
-OutputDir=..\..\bin\installer
+DisableProgramGroupPage=yes
+OutputDir={#AppSourceDir}\installer
 OutputBaseFilename=AETHEL-{#AppVersion}-windows-x64-setup
-Compression=lzma2/ultra64
+Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-SetupIconFile=..\icon.ico
-CloseApplications=yes
-RestartApplications=no
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+UninstallDisplayIcon={app}\{#AppExeName}
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
 
-[Files]
-Source: "..\..\bin\AETHEL.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\bin\onnxruntime.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\bin\sherpa-onnx-c-api.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\bin\sherpa-onnx-cxx-api.dll"; DestDir: "{app}"; Flags: ignoreversion
-
-[Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Desktop-Verknüpfung erstellen"; GroupDescription: "Zusätzliche Symbole:"
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[Files]
+Source: "{#AppSourceDir}\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; Native runtimes must sit beside the executable. The app resolves them from its
+; own directory, so a missing DLL is a start failure, not a degraded feature.
+Source: "{#AppSourceDir}\onnxruntime.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#AppSourceDir}\sherpa-onnx-c-api.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#AppSourceDir}\sherpa-onnx-cxx-api.dll"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"
+Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Description: "{#AppName} starten"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent

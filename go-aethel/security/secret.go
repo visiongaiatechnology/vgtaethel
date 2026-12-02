@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -23,7 +24,127 @@ type SecretItem struct {
 	Token            string   `json:"token,omitempty"` // cleartext token (cleared for frontend logs)
 	CreatedAt        string   `json:"created_at"`
 	LastUsedAt       string   `json:"last_used_at"`
-	RotationHint     string   `json:"rotation_hint"`
+	// RotatedAt is written by Rotate and is the anchor for the rotation age. It
+	// takes precedence over CreatedAt.
+	RotatedAt string `json:"rotated_at,omitempty"`
+	// RotationIntervalDays overrides DefaultSecretRotationDays for this secret.
+	RotationIntervalDays int `json:"rotation_interval_days,omitempty"`
+	// RotationHint is the human-readable rotation signal. A note supplied by the
+	// caller is preserved and appended to the computed hint.
+	RotationHint string `json:"rotation_hint"`
+	// The fields below are derived on read (List) from stored metadata. They are
+	// the operator-visible rotation signal; nothing here is trusted from disk.
+	RotationNeeded  bool   `json:"rotation_needed"`
+	RotationDueAt   string `json:"rotation_due_at,omitempty"`
+	RotationAgeDays int    `json:"rotation_age_days"`
+}
+
+const (
+	// DefaultSecretRotationDays is the maximum age of a stored credential before
+	// the rotation signal fires. Local-first deployments have no provider-side
+	// expiry feed, so the stored timestamp is the only honest anchor available.
+	DefaultSecretRotationDays = 90
+	minSecretRotationDays     = 1
+	maxSecretRotationDays     = 3650
+	maxRotationNoteRunes      = 512
+)
+
+// rotationStatus derives the rotation state from stored metadata. An unknown or
+// unparsable creation/rotation timestamp is reported as "needed" rather than
+// fresh: an age that cannot be verified must not look safe.
+func rotationStatus(item SecretItem, now time.Time) (needed bool, ageDays int, dueAt string, hint string) {
+	interval := item.RotationIntervalDays
+	if interval <= 0 {
+		interval = DefaultSecretRotationDays
+	}
+	if interval < minSecretRotationDays {
+		interval = minSecretRotationDays
+	}
+	if interval > maxSecretRotationDays {
+		interval = maxSecretRotationDays
+	}
+
+	anchor, err := secretRotationAnchor(item)
+	if err != nil {
+		return true, 0, "", "ROTATION NEEDED: credential age is unknown (" + err.Error() + "); rotate it and re-store the secret."
+	}
+	ageDays = int(now.Sub(anchor).Hours() / 24)
+	if ageDays < 0 {
+		ageDays = 0 // clock skew must not produce a negative age
+	}
+	due := anchor.AddDate(0, 0, interval)
+	dueAt = due.UTC().Format(time.RFC3339)
+	needed = !now.Before(due)
+	if needed {
+		return true, ageDays, dueAt, fmt.Sprintf(
+			"ROTATION NEEDED: credential is %d days old (rotation interval %d days, was due %s).",
+			ageDays, interval, dueAt)
+	}
+	return false, ageDays, dueAt, fmt.Sprintf(
+		"Rotation not due: credential is %d days old (rotation interval %d days, due %s).",
+		ageDays, interval, dueAt)
+}
+
+// secretRotationAnchor returns the timestamp the rotation age is measured from.
+func secretRotationAnchor(item SecretItem) (time.Time, error) {
+	for _, raw := range []string{item.RotatedAt, item.CreatedAt} {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("stored timestamp %q is not RFC3339", raw)
+		}
+		return parsed, nil
+	}
+	return time.Time{}, fmt.Errorf("no created_at/rotated_at timestamp is stored")
+}
+
+// applyRotationStatus fills the derived rotation fields for an operator-facing
+// copy of a secret. A caller-supplied note is preserved after the computed hint.
+func applyRotationStatus(item *SecretItem, now time.Time) {
+	needed, ageDays, dueAt, hint := rotationStatus(*item, now)
+	item.RotationNeeded = needed
+	item.RotationAgeDays = ageDays
+	item.RotationDueAt = dueAt
+	if note := strings.TrimSpace(item.RotationHint); note != "" && !strings.Contains(note, "ROTATION NEEDED") && !strings.HasPrefix(note, "Rotation not due") {
+		hint = hint + " Note: " + note
+	}
+	item.RotationHint = boundAuditText(hint, maxRotationNoteRunes)
+}
+
+// Rotate replaces the stored token and records the rotation timestamp, which is
+// what clears the rotation signal. It is the write half of the rotation hint: a
+// signal without a supported rotation path would only ever be an alarm.
+func (sv *SecretVault) Rotate(id, newToken string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("secret id is required")
+	}
+	if strings.TrimSpace(newToken) == "" {
+		return fmt.Errorf("new token is required")
+	}
+	if len(newToken) > 8192 {
+		return fmt.Errorf("secret token exceeds size limit")
+	}
+
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+
+	previous, ok := sv.secrets[id]
+	if !ok {
+		return fmt.Errorf("secret not found")
+	}
+	rotated := previous
+	rotated.Token = newToken
+	rotated.RotatedAt = time.Now().Format(time.RFC3339)
+	sv.secrets[id] = rotated
+	if err := sv.save(); err != nil {
+		sv.secrets[id] = previous
+		return err
+	}
+	return nil
 }
 
 type SecretVault struct {
@@ -243,10 +364,14 @@ func (sv *SecretVault) List() []SecretItem {
 	sv.mu.RLock()
 	defer sv.mu.RUnlock()
 
+	now := time.Now()
 	var list []SecretItem
 	for _, item := range sv.secrets {
 		// Clean the token so it isn't returned in listings
 		item.Token = ""
+		// Rotation state is derived on every read so a stored (possibly stale)
+		// value can never hide a due rotation.
+		applyRotationStatus(&item, now)
 		list = append(list, item)
 	}
 	return list

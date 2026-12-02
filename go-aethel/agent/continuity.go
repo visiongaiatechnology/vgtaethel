@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"go-aethel/provider"
 )
 
 // CognitiveTier selects the least expensive execution path that can still
@@ -64,6 +66,10 @@ type ContinuityState struct {
 	LastActionFingerprint string         `json:"last_action_fingerprint,omitempty"`
 	RepeatedActionCount   int            `json:"repeated_action_count,omitempty"`
 	TokenBudget           TokenBudget    `json:"token_budget"`
+	// CompletionRejections counts interim or unverified assistant answers that
+	// were returned for continuation. It is durable so a restart cannot reset
+	// the correction budget and re-open an unproductive loop.
+	CompletionRejections int `json:"completion_rejections,omitempty"`
 }
 
 func classifyCognitiveTier(objective string, sphereActive bool) CognitiveTier {
@@ -192,74 +198,69 @@ func shouldUseOrchestrator(tier CognitiveTier, objective string, expectedEffects
 
 func reasoningPolicy(tier CognitiveTier, modelID string, requested ...string) (effort, visibility string) {
 	visibility = "hidden"
-	id := strings.ToLower(modelID)
 	preference := "auto"
 	if len(requested) > 0 && strings.TrimSpace(requested[0]) != "" {
 		preference = strings.ToLower(strings.TrimSpace(requested[0]))
 	}
-	allowed := func(options ...string) string {
-		if preference == "auto" {
-			return ""
-		}
-		for _, option := range options {
-			if preference == option {
-				return preference
-			}
-		}
-		return ""
+	// The matrix is authoritative for what each model accepts. Branching on the model
+	// name here meant every vendor rule was duplicated, and the copies drifted: this
+	// function still offered Gemini a "minimal" level the vendor rejects, still offered
+	// Qwen only two of its five levels, and still raised DeepSeek requests to a level
+	// the operator had not asked for.
+	capability, known := provider.ReasoningCapabilityFor(modelID)
+	if !known {
+		// An unregistered model gets no reasoning directive at all rather than a guess.
+		return "", visibility
 	}
-	if strings.Contains(id, "gpt-5.6") {
-		if selected := allowed("none", "low", "medium", "high", "xhigh", "max"); selected != "" {
-			return selected, visibility
-		}
-	}
-	if strings.Contains(id, "gpt-oss") {
-		if selected := allowed("low", "medium", "high"); selected != "" {
-			return selected, visibility
+
+	// An explicit operator choice is honoured whenever the model accepts it.
+	if preference != "auto" {
+		if level, _, ok := provider.NormalizeReasoningLevel(modelID, provider.ReasoningLevel(preference)); ok {
+			return string(level), visibility
 		}
 	}
-	if strings.Contains(id, "qwen3") {
-		if selected := allowed("none", "default"); selected != "" {
-			return selected, visibility
+
+	// Otherwise the cognitive tier decides, in the canonical vocabulary and then
+	// clamped by the matrix to what the model accepts.
+	//
+	// Direct is handled first and separately: it asks for the least thinking, which
+	// means "off" where that is possible. Claude Fable, Opus, Sonnet and Gemini reject
+	// a disable directive outright, so for them the cheapest legal request is the
+	// model's lowest supported level — not its default, which is usually a middle
+	// setting and costs more than the tier asked for.
+	if tier == CognitiveDirect {
+		if capability.CanDisable {
+			return string(provider.ReasoningNone), visibility
+		}
+		if levels := provider.ReasoningLevelsFor(modelID); len(levels) > 0 {
+			return string(levels[0]), visibility
 		}
 	}
-	if strings.Contains(id, "gemini") {
-		if selected := allowed("minimal", "low", "medium", "high"); selected != "" {
-			return selected, visibility
-		}
-	}
-	if strings.Contains(id, "deepseek") {
-		if selected := allowed("none", "high", "max"); selected != "" {
-			return selected, visibility
-		}
-	}
-	if strings.Contains(id, "claude-fable-5") || strings.Contains(id, "claude-opus-4-8") {
-		if selected := allowed("low", "medium", "high", "xhigh", "max"); selected != "" {
-			return selected, visibility
-		}
-	}
-	if strings.Contains(id, "claude-sonnet-4-6") {
-		if selected := allowed("low", "medium", "high", "max"); selected != "" {
-			return selected, visibility
-		}
-	}
-	if strings.Contains(id, "qwen3.6") {
-		if tier == CognitiveDirect {
-			return "none", visibility
-		}
-		return "default", visibility
-	}
-	if strings.Contains(id, "deepseek") && tier == CognitiveDirect {
-		return "none", visibility
-	}
+
+	// The remaining tiers express an intent, and the matrix decides how deep that is
+	// on this particular model. Returning the model's own default here instead would
+	// flatten the tiers: an extended run would get whatever the vendor happens to
+	// prefer, which for GPT-OSS is the same medium an assisted run receives.
+	intent := provider.ReasoningMedium
 	switch tier {
-	case CognitiveDirect:
-		return "low", visibility
 	case CognitiveAssisted, CognitiveOperational:
-		return "medium", visibility
-	default:
-		return "high", visibility
+		intent = provider.ReasoningMedium
+	case CognitiveExtended:
+		intent = provider.ReasoningHigh
 	}
+	if level, _, ok := provider.NormalizeReasoningLevel(modelID, intent); ok {
+		return string(level), visibility
+	}
+
+	if capability.Default != "" {
+		return string(capability.Default), visibility
+	}
+	// The model documents no default (GPT-6 Astra) and the intent did not resolve.
+	// Fall back to a level it accepts rather than inventing one.
+	if levels := provider.ReasoningLevelsFor(modelID); len(levels) > 0 {
+		return string(levels[len(levels)-1]), visibility
+	}
+	return "", visibility
 }
 
 // compactAgentContext bounds provider context without another model call. The

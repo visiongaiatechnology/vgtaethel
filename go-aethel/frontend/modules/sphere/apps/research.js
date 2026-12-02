@@ -4,6 +4,8 @@
 
 import { state } from '../../state.js';
 import { contextBus } from '../context_bus.js';
+import { createRelationsSection } from '../relations_section.js';
+import { mountAttachmentSection } from '../attachment_section.js';
 
 let projectsList = [];
 let activeProject = null;
@@ -54,8 +56,29 @@ export async function renderResearchApp(body) {
     clipsList.className = 'sphere-research-clips';
     clipsList.style.cssText = 'flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:10px; padding-right:4px;';
 
-    container.append(header, clipsList);
+    // Relations and files of the active project. Both use the shared sections, so the research
+    // graph and its evidence files are not Writer/Travel/Planner-only.
+    const relationsHost = document.createElement('div');
+    relationsHost.className = 'sphere-research-relations';
+    relationsHost.style.cssText = 'flex:0 0 auto; max-height:220px; overflow-y:auto;';
+
+    const attachmentsHost = document.createElement('div');
+    attachmentsHost.className = 'sphere-research-attachments';
+    attachmentsHost.style.cssText = 'flex:0 0 auto;';
+
+    container.append(header, clipsList, relationsHost, attachmentsHost);
     body.appendChild(container);
+
+    function mountProjectPanels() {
+        relationsHost.replaceChildren();
+        attachmentsHost.replaceChildren();
+        if (!activeProject || !activeProject.id) return;
+        relationsHost.appendChild(createRelationsSection({ objectId: activeProject.id, title: `Verknüpfungen für ${activeProject.title}` }));
+        mountAttachmentSection(attachmentsHost, () => activeProject, {
+            title: 'PROJEKT-DATEIEN',
+            emptyStatus: 'Kein Projekt geöffnet.'
+        });
+    }
 
     async function loadProjects() {
         try {
@@ -64,10 +87,20 @@ export async function renderResearchApp(body) {
                 const data = await res.json();
                 projectsList = data.projects || [];
                 if (projectsList.length === 0) {
-                    await createDefaultSampleProject();
+                    // An empty workspace is a state, not an invitation to invent work. This
+                    // used to create a project about "KI-Sicherheitsarchitektur & Guard
+                    // Kernel", which the operator then saw as their own research.
+                    renderNoProjects(clipsList);
                     return;
                 }
                 activeProject = projectsList[0];
+                // A dashboard deep link carries the entity to select. It is consumed once.
+                const pendingSelection = window.__aethelSphereSelection;
+                if (pendingSelection && pendingSelection.app === 'research' && pendingSelection.objectId) {
+                    const selected = projectsList.find(p => p.id === pendingSelection.objectId);
+                    if (selected) activeProject = selected;
+                    delete window.__aethelSphereSelection;
+                }
                 updateProjectSelect();
                 await loadProjectClips();
             }
@@ -103,9 +136,23 @@ export async function renderResearchApp(body) {
                 projectItems = data.items || [];
                 renderClips();
             }
+            mountProjectPanels();
         } catch (err) {
             console.error('Failed to load research clips', err);
         }
+    }
+
+    // An empty workspace says so. It does not manufacture a research project to have
+    // something to show: the sample this replaces carried a title, a description and tags,
+    // and no evidence stood behind any of it.
+    function renderNoProjects(container) {
+        container.replaceChildren();
+        relationsHost.replaceChildren();
+        attachmentsHost.replaceChildren();
+        const empty = document.createElement('div');
+        empty.style.cssText = 'text-align:center; padding:40px 10px; color:var(--vgt-text-dim); font-size:11px; line-height:1.7;';
+        empty.textContent = 'Noch keine Recherche-Projekte vorhanden. Lege zuerst ein Projekt an, dann lassen sich Auszüge sichern.';
+        container.appendChild(empty);
     }
 
     function renderClips() {
@@ -189,30 +236,6 @@ export async function renderResearchApp(body) {
         } finally {
             btnBriefing.disabled = false;
             btnBriefing.textContent = '📄 BRIEFING GENERIEREN';
-        }
-    }
-
-    async function createDefaultSampleProject() {
-        const defaultProj = {
-            title: 'KI-Sicherheitsarchitektur & Guard Kernel',
-            description: 'Forschung zu Zero-Trust Sandboxing, Least-Privilege und Memory Safety',
-            tags: ['security', 'ai', 'kernel']
-        };
-        try {
-            const res = await fetch(`${state.API_BASE}/v1/sphere/research`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(defaultProj)
-            });
-            if (res.ok) {
-                const created = await res.json();
-                projectsList = [created];
-                activeProject = created;
-                updateProjectSelect();
-                renderClips();
-            }
-        } catch (e) {
-            console.error('Failed to create sample research project', e);
         }
     }
 

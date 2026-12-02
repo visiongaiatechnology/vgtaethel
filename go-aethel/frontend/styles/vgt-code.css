@@ -1,21 +1,21 @@
-/* STATUS: DIAMANT VGT SUPREME — Aethel engineering environment. */
+﻿/* STATUS: DIAMANT VGT SUPREME â€” Aethel engineering environment. */
 .vgt-code-view { --vc-gold:var(--a-gold); height:100%; background:radial-gradient(ellipse 62% 48% at 52% 12%,rgba(85,229,255,.075),transparent 68%),linear-gradient(100deg,rgba(4,14,21,.12),rgba(11,7,17,.1)) !important; }
 .vgt-code-shell { height:100%; gap:8px; padding:8px; grid-template-columns:226px minmax(480px,1fr) 272px !important; background:transparent !important; }
-.vgt-code-commandbar { grid-column:1/-1; min-height:48px; border:1px solid var(--a-border) !important; border-radius:var(--a-radius-md) !important; background:linear-gradient(110deg,rgba(18,40,52,.62),rgba(6,18,27,.54)) !important; backdrop-filter:blur(20px); box-shadow:var(--a-shadow-panel); }
+.vgt-code-commandbar { grid-column:1/-1; min-height:48px; border:1px solid var(--a-border) !important; border-radius:var(--a-radius-md) !important; background:linear-gradient(110deg,rgba(18,40,52,.62),rgba(6,18,27,.54)) !important; backdrop-filter:blur(10px); box-shadow:var(--a-shadow-panel); }
 .vgt-code-brandmark { background:linear-gradient(145deg,rgba(239,187,97,.8),rgba(119,87,35,.65)) !important; color:#100d06 !important; box-shadow:0 0 25px rgba(239,187,97,.12); }
-.vgt-code-sidebar,.vgt-code-environment { border:1px solid var(--a-border) !important; border-radius:var(--a-radius-md) !important; background:linear-gradient(155deg,rgba(14,32,42,.61),rgba(5,16,24,.55)) !important; backdrop-filter:blur(20px); box-shadow:var(--a-shadow-panel); overflow:hidden; }
+.vgt-code-sidebar,.vgt-code-environment { border:1px solid var(--a-border) !important; border-radius:var(--a-radius-md) !important; background:linear-gradient(155deg,rgba(14,32,42,.61),rgba(5,16,24,.55)) !important; backdrop-filter:blur(10px); box-shadow:var(--a-shadow-panel); overflow:hidden; }
 .vgt-code-main { position:relative; border:1px solid var(--a-border) !important; border-radius:var(--a-radius-md) !important; background:linear-gradient(145deg,rgba(8,22,31,.44),rgba(3,12,19,.34)) !important; box-shadow:var(--a-shadow-panel); overflow:hidden; }
-.vgt-code-main::before { content:""; position:absolute; inset:0; pointer-events:none; opacity:.26; background-image:linear-gradient(rgba(85,229,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(85,229,255,.035) 1px,transparent 1px); background-size:48px 48px; mask-image:radial-gradient(ellipse,#000,transparent 75%); }
-.vgt-code-tabs { position:relative; z-index:2; min-height:38px; border-bottom:1px solid var(--a-border-soft) !important; background:rgba(5,16,24,.47) !important; backdrop-filter:blur(14px); }
+.vgt-code-main::before { display: none; }
+.vgt-code-tabs { position:relative; z-index:2; min-height:38px; border-bottom:1px solid var(--a-border-soft) !important; background:rgba(5,16,24,.47) !important; backdrop-filter:blur(8px); }
 .vgt-code-tab { color:var(--a-text-dim) !important; }.vgt-code-tab.active { color:var(--a-text) !important; border-bottom-color:var(--a-gold) !important; }
 .vgt-code-conversation,.vgt-code-editor,.vgt-code-plan,.vgt-code-diff { position:relative; z-index:1; }
 .vgt-code-conversation-activity,.vgt-code-run-report,.vgt-code-event-list,.vgt-code-env-card { border-color:var(--a-border-soft) !important; background:rgba(5,17,25,.44) !important; }
-.vgt-code-composer { position:relative; margin:12px auto 18px !important; width:min(840px, calc(100% - 48px)) !important; max-width:840px !important; border:1px solid rgba(158,216,230,.2) !important; border-radius:var(--a-radius-md) !important; background:linear-gradient(145deg,rgba(19,40,51,.7),rgba(6,18,27,.68)) !important; backdrop-filter:blur(18px); box-shadow:0 20px 55px rgba(0,4,9,.36),inset 0 1px rgba(255,255,255,.06) !important; }
+.vgt-code-composer { position:relative; margin:12px auto 18px !important; width:min(840px, calc(100% - 48px)) !important; max-width:840px !important; border:1px solid rgba(158,216,230,.2) !important; border-radius:var(--a-radius-md) !important; background:linear-gradient(145deg,rgba(19,40,51,.7),rgba(6,18,27,.68)) !important; backdrop-filter:blur(10px); box-shadow:0 20px 55px rgba(0,4,9,.36),inset 0 1px rgba(255,255,255,.06) !important; }
 .vgt-code-current-work { border-color:rgba(239,187,97,.16) !important; background:linear-gradient(100deg,rgba(239,187,97,.07),rgba(85,229,255,.035)) !important; }
 .vgt-code-tree-row:hover,.vgt-code-session:hover,.vgt-code-change:hover { background:rgba(85,229,255,.045) !important; }
 .vgt-code-session.active,.vgt-code-tree-row.active { background:linear-gradient(90deg,rgba(239,187,97,.1),rgba(85,229,255,.04)) !important; border-color:rgba(239,187,97,.18) !important; }
 .vgt-code-env-head,.vgt-code-panel-head,.vgt-code-changes-head { color:var(--a-text-soft); border-color:var(--a-border-soft); }
-.vgt-code-livebar { background:rgba(5,17,25,.86) !important; border-color:var(--a-border) !important; backdrop-filter:blur(18px); }
+.vgt-code-livebar { background:rgba(5,17,25,.86) !important; border-color:var(--a-border) !important; backdrop-filter:blur(10px); }
 .vgt-code-legacy-grid { display:none !important; }
 body.vgt-code-focus-mode #app-container { padding:0 !important; gap:0 !important; }
 body.vgt-code-focus-mode .top-system-bar,body.vgt-code-focus-mode .sidebar { display:none !important; }

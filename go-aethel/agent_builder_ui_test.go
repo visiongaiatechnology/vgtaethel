@@ -39,8 +39,8 @@ var coreUIJS []byte
 //go:embed frontend/modules/case_workspace.js
 var caseWorkspaceUIJS []byte
 
-//go:embed frontend/modules/chat.js
-var chatWorkspaceUIJS []byte
+//go:embed frontend/modules/chat_sessions.js
+var chatSessionsUIJS []byte
 
 func TestAgentBuilderTeamConfigurationIsConnectedToPersistentRun(t *testing.T) {
 	html := string(agentBuilderHTML)
@@ -211,7 +211,7 @@ func TestChatArchiveUsesSafeLocalSessionCards(t *testing.T) {
 	if strings.Contains(fragment, `style="`) {
 		t.Fatal("Chat Archive must not regress to inline layout styles")
 	}
-	source := string(chatWorkspaceUIJS)
+	source := string(chatSessionsUIJS)
 	start := strings.Index(source, "export async function loadSessionsList")
 	end := strings.Index(source, "export async function loadSession(id)")
 	if start < 0 || end <= start {

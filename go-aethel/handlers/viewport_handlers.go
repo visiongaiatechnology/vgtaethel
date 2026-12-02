@@ -3,7 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"fmt"
-	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,6 +11,7 @@ import (
 
 	"go-aethel/security"
 	"go-aethel/skills"
+	"go-aethel/sphere/documents"
 )
 
 func handleViewportScreenshot(w http.ResponseWriter, r *http.Request) {
@@ -46,51 +47,64 @@ func handleViewportStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleSphereDocument serves the legacy single Writer document for migration.
+//
+// STATUS: read-only compatibility shim.
+//
+// This used to be the Writer's store and it accepted writes of raw HTML. Since
+// SPH-061 the Writer persists through /v1/sphere/documents (object store,
+// revisions, track changes), and the agent's Writer tool was moved onto the same
+// engine, so the write half has no caller left. Keeping it would leave a second,
+// unsanitised document writer reachable over HTTP; writes are therefore refused
+// with an explicit message rather than silently succeeding into a file nothing
+// reads any more.
+//
+// The GET half stays for one reason: the engine mirrors this file into the
+// canonical store on that request (SPH-070), so an operator upgrading from an
+// older build keeps the text that existed only here. The path is built once from
+// security.WorkspaceDir - it used to be a second literal spelling of the same
+// location - and the body is delivered as text/plain with nosniff, never as an
+// HTML document on the application origin.
 func handleSphereDocument(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-	docPath := "./vgt_workspace/sphere_document.html"
-
-	if r.Method == http.MethodGet {
-		data, err := os.ReadFile(docPath)
-		if err != nil {
-			if os.IsNotExist(err) {
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				w.Write([]byte("<h1>Aethel Document</h1><p>Beginne mit dem Schreiben oder lass Aethel ein Dokument erstellen...</p>"))
-				return
-			}
-			http.Error(w, fmt.Sprintf("Failed to read document: %v", err), http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(data)
+	if r.Method != http.MethodGet {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"error":   "legacy_document_write_retired",
+			"message": "Der direkte Schreibpfad wurde entfernt. Dokumente werden ueber /v1/sphere/documents gespeichert.",
+		})
 		return
 	}
 
-	if r.Method == http.MethodPost {
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-		if err != nil {
-			http.Error(w, "Failed to read body", http.StatusBadRequest)
-			return
-		}
+	docPath := filepath.Join(security.WorkspaceDir, "sphere_document.html")
 
-		err = os.MkdirAll(filepath.Dir(docPath), 0700)
-		if err != nil {
-			http.Error(w, "Failed to create directory", http.StatusInternalServerError)
-			return
-		}
+	// The body is markup, but it is delivered as data. The client sanitizes; the
+	// origin does not vouch for it.
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 
-		err = os.WriteFile(docPath, data, 0600)
-		if err != nil {
-			http.Error(w, "Failed to write file", http.StatusInternalServerError)
-			return
+	// SPH-070: bring the file into the canonical engine, once, and leave the file
+	// alone. The call is additive on purpose: the response is still served from
+	// the file, so nothing about this request depends on the import having worked.
+	if globalDocEng != nil {
+		if _, importErr := documents.ImportLegacyDocument(globalDocEng, docPath); importErr != nil {
+			// Not fatal to the request, and worth a line: a migration that silently
+			// does nothing is how content ends up stranded in a file nobody reads.
+			log.Printf("[SPHERE] Legacy-Dokument konnte nicht in die Engine uebernommen werden: %v", importErr)
 		}
-
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"success"}`))
-		return
 	}
 
-	http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	data, err := os.ReadFile(docPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			_, _ = w.Write([]byte("<h1>Aethel Document</h1><p>Beginne mit dem Schreiben oder lass Aethel ein Dokument erstellen...</p>"))
+			return
+		}
+		http.Error(w, fmt.Sprintf("Failed to read document: %v", err), http.StatusInternalServerError)
+		return
+	}
+	_, _ = w.Write(data)
 }
 
 type sphereWorkspaceEntry struct {

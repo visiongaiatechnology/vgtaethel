@@ -11,3 +11,13 @@
 .sphere-workspace,.space-dashboard-view { background:radial-gradient(ellipse 55% 50% at 50% 40%,rgba(83,162,255,.08),transparent 70%) !important; }
 .shadow-osint-view { background:linear-gradient(rgba(7,11,12,.24),rgba(5,8,10,.38)) !important; }
 .shadow-panel,.shadow-command-card { background:linear-gradient(145deg,rgba(32,29,19,.6),rgba(10,14,14,.62)) !important; border-color:rgba(239,187,97,.18) !important; box-shadow:var(--a-shadow-panel) !important; }
+
+/* --- Sphere desktop on phones: one visible window, clamped to the viewport. --- */
+@media (max-width:760px) {
+  #view-sphere .sphere-window:not(.maximized) {
+    left:8px !important; right:auto !important;
+    max-width:calc(100% - 16px) !important;
+  }
+  #view-sphere .sphere-dashboard-grid { grid-template-columns:1fr !important; }
+  #view-sphere .sphere-dashboard-container { padding-right:0 !important; }
+}

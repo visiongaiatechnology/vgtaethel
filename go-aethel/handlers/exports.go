@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"runtime"
+	"strings"
 
 	"go-aethel/provider"
 )
@@ -70,8 +71,10 @@ func HandleHealth(w http.ResponseWriter, r *http.Request) {
 		groqKey := state.GetAPIKey()
 		openaiKey := state.GetOpenAIKey()
 		dsKey := state.GetDeepSeekKey()
-		// Match main AppState.isConfigured: any valid provider (or local) unlocks the UI.
-		if groqKey == "local" || provider.HasConfiguredProvider(state) {
+		// Match main AppState.isConfigured: any valid provider, local setup, or completed onboarding unlocks the UI.
+		localCfg := currentLocalProviders()
+		prefs := currentPreferences()
+		if groqKey == "local" || provider.HasConfiguredProvider(state) || prefs.OnboardingDone || strings.TrimSpace(localCfg.LocalOpenAIBaseURL) != "" {
 			status = "READY"
 		}
 		if openaiKey != "" {

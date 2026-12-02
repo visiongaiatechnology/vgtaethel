@@ -1,25 +1,21 @@
 package handlers
 
-// STATUS: DIAMANT VGT SUPREME
-
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
+	"log"
 	"net/http"
-	"net/http/httptest"
-	"strconv"
 	"strings"
 	"time"
 
-	"go-aethel/agent"
 	"go-aethel/intelligence"
 	"go-aethel/osint"
+	"go-aethel/security"
 	"go-aethel/skills"
 )
+
+// STATUS: DIAMANT VGT SUPREME
 
 var shadowService *osint.ShadowService
 
@@ -34,6 +30,9 @@ func RunShadowAutoAnalysis() error {
 		if !enabled || shadowService.Status().PendingItems < osint.ShadowBatchMin {
 			return nil
 		}
+		if strings.TrimSpace(modelID) == "" {
+			modelID = shadowService.PreferredModel()
+		}
 		items, prompt, err := shadowService.PrepareBatch(modelID)
 		if err != nil {
 			return err
@@ -41,12 +40,12 @@ func RunShadowAutoAnalysis() error {
 		payload, marketSnapshot := buildShadowAnalysisInput(items)
 		report, err := executeShadowModel(modelID, prompt, "SHADOW_ANALYSIS_INPUT_JSON="+string(payload))
 		if err != nil {
-			shadowService.FailBatch(err)
+			shadowService.FailBatch(items, err)
 			return err
 		}
 		report.MarketSnapshot = marketSnapshot
 		if _, err = shadowService.CompleteBatch(items, report); err != nil {
-			shadowService.FailBatch(err)
+			shadowService.FailBatch(items, err)
 			return err
 		}
 	}
@@ -112,12 +111,19 @@ func handleShadow(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(shadowService.Status())
 		if input.Enabled {
-			go func() {
+			go security.ProtectBackgroundTask("shadow.autonomy_start_cycle", func() {
 				cycleContext, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 				defer cancel()
-				_, _ = shadowService.Collect(cycleContext, 8)
-				_ = RunShadowAutoAnalysis()
-			}()
+				if _, err := shadowService.Collect(cycleContext, 8); err != nil {
+					log.Printf("[SHADOW] Sammlung im Autonomiezyklus: %v", err)
+				}
+				// The analysis failure reaches the operator through lastAnalysisErr, and
+				// it is logged here as well: this runs in a background task where an
+				// unrecorded failure leaves no trace at all.
+				if err := RunShadowAutoAnalysis(); err != nil {
+					log.Printf("[SHADOW] Analyse im Autonomiezyklus: %v", err)
+				}
+			})
 		}
 	case "analyze":
 		if r.Method != http.MethodPost {
@@ -150,6 +156,8 @@ func handleShadow(w http.ResponseWriter, r *http.Request) {
 		})
 	case "prompt":
 		handleShadowPrompt(w, r)
+	case "model":
+		handleShadowModel(w, r)
 	case "export":
 		handleShadowExport(w, r)
 	default:
@@ -265,6 +273,28 @@ func handleShadowPrompt(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"status": "saved"})
 }
 
+func handleShadowModel(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		_ = json.NewEncoder(w).Encode(map[string]string{"model_id": shadowService.PreferredModel()})
+		return
+	}
+	if r.Method != http.MethodPut && r.Method != http.MethodPost {
+		shadowMethodNotAllowed(w)
+		return
+	}
+	var input struct {
+		ModelID string `json:"model_id"`
+	}
+	if err := decodeShadowJSON(w, r, &input, 4<<10); err != nil {
+		return
+	}
+	if err := shadowService.SetPreferredModel(input.ModelID); err != nil {
+		intelligence.WriteIntelJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(shadowService.Status())
+}
+
 func handleShadowAnalyze(w http.ResponseWriter, r *http.Request, daily bool) {
 	var input struct {
 		ModelID string `json:"model_id"`
@@ -276,6 +306,12 @@ func handleShadowAnalyze(w http.ResponseWriter, r *http.Request, daily bool) {
 		http.Error(w, "invalid model", http.StatusBadRequest)
 		return
 	}
+	selectedModel := strings.TrimSpace(input.ModelID)
+	if selectedModel != "" {
+		_ = shadowService.SetPreferredModel(selectedModel)
+	} else {
+		selectedModel = shadowService.PreferredModel()
+	}
 	if daily {
 		reports := shadowService.ReportsForDay(time.Now())
 		if len(reports) < 2 {
@@ -285,7 +321,7 @@ func handleShadowAnalyze(w http.ResponseWriter, r *http.Request, daily bool) {
 		prompt := shadowService.AnalysisPrompt() + "\n\nMETA-SYNTHESE: Verdichte die folgenden Tagesdossiers. Bewahre Evidence-IDs. Setze divergences und confirmed_vectors explizit."
 		marketSnapshot := currentShadowMarketSnapshot()
 		payload, _ := json.Marshal(map[string]any{"daily_reports": reports, "market_pulse": marketSnapshot, "forecast_horizon_hours": 72})
-		report, err := executeShadowModel(input.ModelID, prompt, "SHADOW_DAILY_ANALYSIS_INPUT_JSON="+string(payload))
+		report, err := executeShadowModel(selectedModel, prompt, "SHADOW_DAILY_ANALYSIS_INPUT_JSON="+string(payload))
 		if err != nil {
 			intelligence.WriteIntelJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 			return
@@ -303,27 +339,54 @@ func handleShadowAnalyze(w http.ResponseWriter, r *http.Request, daily bool) {
 		_ = json.NewEncoder(w).Encode(saved)
 		return
 	}
-	items, prompt, err := shadowService.PrepareBatch(input.ModelID)
+	saved, err := runShadowBatchAnalysis(selectedModel)
 	if err != nil {
-		intelligence.WriteIntelJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		status := http.StatusBadGateway
+		if errors.Is(err, osint.ErrShadowAnalysisRunning) || errors.Is(err, osint.ErrShadowCollectionRunning) {
+			status = http.StatusConflict
+		}
+		intelligence.WriteIntelJSON(w, status, map[string]string{"error": err.Error()})
 		return
+	}
+	_ = json.NewEncoder(w).Encode(saved)
+}
+
+// runShadowBatchAnalysis executes exactly one SHADOW analysis over the pending
+// items and seals the resulting dossier. It is the single implementation behind
+// both the operator HTTP surface and the agent tool surface, so the agent can
+// never reach a code path with weaker boundaries than the UI.
+func runShadowBatchAnalysis(modelID string) (osint.ShadowReport, error) {
+	if shadowService == nil {
+		return osint.ShadowReport{}, errors.New("SHADOW mode unavailable")
+	}
+	items, prompt, err := shadowService.PrepareBatch(modelID)
+	if err != nil {
+		return osint.ShadowReport{}, err
 	}
 	defer shadowService.AbortBatch()
 	payload, marketSnapshot := buildShadowAnalysisInput(items)
-	report, err := executeShadowModel(input.ModelID, prompt, "SHADOW_ANALYSIS_INPUT_JSON="+string(payload))
+	report, err := executeShadowModel(modelID, prompt, "SHADOW_ANALYSIS_INPUT_JSON="+string(payload))
 	if err != nil {
-		shadowService.FailBatch(err)
-		intelligence.WriteIntelJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		return
+		shadowService.FailBatch(items, err)
+		return osint.ShadowReport{}, err
 	}
 	report.MarketSnapshot = marketSnapshot
 	saved, err := shadowService.CompleteBatch(items, report)
 	if err != nil {
-		shadowService.FailBatch(err)
-		intelligence.WriteIntelJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
-		return
+		shadowService.FailBatch(items, err)
+		return osint.ShadowReport{}, err
 	}
-	_ = json.NewEncoder(w).Encode(saved)
+	return saved, nil
+}
+
+// ShadowAnalyzeOnce is the composition-root bridge between the agent tool
+// surface and the SHADOW analysis pipeline. The context only bounds the call
+// site; the underlying inference carries its own provider timeout.
+func ShadowAnalyzeOnce(ctx context.Context, modelID string) (osint.ShadowReport, error) {
+	if err := ctx.Err(); err != nil {
+		return osint.ShadowReport{}, err
+	}
+	return runShadowBatchAnalysis(modelID)
 }
 
 func buildShadowAnalysisInput(items []osint.ShadowIntelItem) ([]byte, []osint.ShadowMarketPoint) {
@@ -404,171 +467,14 @@ func currentShadowMarketSnapshot() []osint.ShadowMarketPoint {
 	return result
 }
 
-func executeShadowModel(modelID, systemPrompt, userContent string) (osint.ShadowReport, error) {
-	if strings.TrimSpace(modelID) == "" {
-		modelID = "openai/gpt-oss-120b"
-	}
-	message, _ := json.Marshal(map[string]string{"role": "user", "content": userContent})
-	request := ChatRequest{ModelID: modelID, Messages: []json.RawMessage{message}, SystemPrompt: systemPrompt, Temperature: 0.2, UseTools: false, ReasoningEffort: "high", ReasoningVisibility: "hidden", TextOnly: true, StructuredJSON: true}
-	body, err := json.Marshal(request)
-	if err != nil {
-		return osint.ShadowReport{}, err
-	}
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat", bytes.NewReader(body))
-	rec := httptest.NewRecorder()
-	handleChat(rec, req)
-	if rec.Code >= 400 {
-		return osint.ShadowReport{}, fmt.Errorf("SHADOW model returned HTTP %d", rec.Code)
-	}
-	parsed := agent.ParseAgentSSE(rec.Body.String())
-	if parsed.Err != nil {
-		return osint.ShadowReport{}, parsed.Err
-	}
-	return decodeShadowModelReport(parsed.Text)
-}
-
-func decodeShadowModelReport(content string) (osint.ShadowReport, error) {
-	content = strings.TrimSpace(content)
-	if len(content) == 0 || len(content) > 512<<10 {
-		return osint.ShadowReport{}, errors.New("SHADOW model response outside size boundary")
-	}
-	candidates := extractJSONObjectCandidates(content, 16)
-	var lastErr error
-	for _, candidate := range candidates {
-		var report osint.ShadowReport
-		decoder := json.NewDecoder(strings.NewReader(candidate))
-		if err := decoder.Decode(&report); err != nil {
-			lastErr = err
-			continue
-		}
-		var trailing any
-		if err := decoder.Decode(&trailing); err != io.EOF {
-			lastErr = errors.New("trailing structured data")
-			continue
-		}
-		if strings.TrimSpace(report.ThreatLevel) == "" || strings.TrimSpace(string(report.Summary)) == "" {
-			lastErr = errors.New("missing report identity fields")
-			continue
-		}
-		return report, nil
-	}
-	if lastErr != nil {
-		message := lastErr.Error()
-		if len(message) > 180 {
-			message = message[:180]
-		}
-		return osint.ShadowReport{}, fmt.Errorf("SHADOW model returned invalid structured JSON: %s", message)
-	}
-	return osint.ShadowReport{}, errors.New("SHADOW model returned no structured JSON object")
-}
-
-func extractJSONObjectCandidates(content string, maximum int) []string {
-	if maximum < 1 {
-		return nil
-	}
-	result := make([]string, 0, min(maximum, 4))
-	start, depth := -1, 0
-	inString, escaped := false, false
-	for index := 0; index < len(content); index++ {
-		char := content[index]
-		if inString {
-			if escaped {
-				escaped = false
-				continue
-			}
-			if char == '\\' {
-				escaped = true
-				continue
-			}
-			if char == '"' {
-				inString = false
-			}
-			continue
-		}
-		if char == '"' && depth > 0 {
-			inString = true
-			continue
-		}
-		switch char {
-		case '{':
-			if depth == 0 {
-				start = index
-			}
-			depth++
-		case '}':
-			if depth == 0 {
-				continue
-			}
-			depth--
-			if depth == 0 && start >= 0 {
-				result = append(result, content[start:index+1])
-				start = -1
-				if len(result) == maximum {
-					return result
-				}
-			}
-		}
-	}
-	return result
-}
-
-func handleShadowExport(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		shadowMethodNotAllowed(w)
-		return
-	}
-	id := strings.TrimSpace(r.URL.Query().Get("id"))
-	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
-	if format == "" {
-		format = "json"
-	}
-	var found *osint.ShadowReport
-	for _, report := range shadowService.Reports() {
-		if report.ID == id {
-			copy := report
-			found = &copy
-			break
-		}
-	}
-	if found == nil {
-		http.Error(w, "report not found", http.StatusNotFound)
-		return
-	}
-	filename := "shadow-" + strconv.FormatInt(found.CreatedAt.Unix(), 10)
-	if format == "markdown" {
-		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`.md"`)
-		_, _ = w.Write([]byte(shadowReportMarkdown(*found)))
-		return
-	}
-	if format != "json" {
-		http.Error(w, "invalid export format", http.StatusBadRequest)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`.json"`)
-	encoder := json.NewEncoder(w)
-	encoder.SetIndent("", "  ")
-	_ = encoder.Encode(found)
-}
-
-func shadowReportMarkdown(report osint.ShadowReport) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# SHADOW INTELLIGENCE DOSSIER\n\n**Threat:** %s  \n**Created:** %s  \n**SHA-256:** `%s`\n\n## Executive Summary\n\n%s\n\n## Tactical Situation\n\n%s\n\n## Cui Bono\n\n%s\n\n## Strategic Reality\n\n%s\n\n## Divergences\n\n%s\n\n## Confirmed Vectors\n\n%s\n\n## Regional Assessments\n", report.ThreatLevel, report.CreatedAt.Format(time.RFC3339), report.ContentSHA256, report.Summary, report.Situation, report.CuiBono, report.StrategicReality, report.Divergences, report.ConfirmedVectors)
-	for _, region := range report.Regions {
-		fmt.Fprintf(&b, "- **%s** security=%d confidence=%d conflict=%s — %s\n", region.RegionName, region.SecurityScore, region.Confidence, region.ConflictLevel, region.Assessment)
-	}
-	b.WriteString("\n## Directed Conflict Vectors\n")
-	for _, link := range report.ConflictLinks {
-		fmt.Fprintf(&b, "- **%s → %s** action=%s confidence=%d — %s\n", link.AttackerName, link.TargetName, link.Action, link.Confidence, link.Assessment)
-	}
-	b.WriteString("\n## 72h Forecast Matrix\n")
-	for _, forecast := range report.Forecasts {
-		fmt.Fprintf(&b, "- **%s / %s / %s** probability=%d instruments=%s — %s\n", forecast.Sector, forecast.Horizon, forecast.Direction, forecast.Probability, strings.Join([]string(forecast.Instruments), ", "), forecast.Prediction)
-	}
-	b.WriteString("\n## Sphere Market Pulse Snapshot\n")
-	for _, point := range report.MarketSnapshot {
-		fmt.Fprintf(&b, "- **%s** %.6f %s change24h=%+.2f%% observed=%s source=%s\n", point.Symbol, point.Price, point.Currency, point.Change24H, point.ObservedAt.Format(time.RFC3339), point.Source)
-	}
-	return b.String()
-}
+// shadowAnalysisMaxTokens bounds the JSON report plus the reasoning that precedes it.
+//
+// The report is not small: twelve fields, four of them prose sections, plus regions,
+// conflict links and a forecast matrix. The previous ceiling truncated it mid-object,
+// and a truncated object is invisible to the extractor — it requires a brace-balanced
+// candidate, so a report cut off after the tenth field yields no candidate at all and
+// was reported as "no structured JSON object" rather than as a truncated one.
+//
+// The value is the ceiling the registry publishes for this model, so the analysis is
+// bounded by the vendor rather than by a number chosen here.
+const shadowAnalysisMaxTokens = 32000

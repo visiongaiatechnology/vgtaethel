@@ -15,9 +15,13 @@ import (
 // HandleSphereResearch handles listing and creating research projects.
 func HandleSphereResearch(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	getSphereService()
+	svc, sphereErr := getSphereService()
+	if sphereErr != nil {
+		sphereUnavailable(w, sphereErr)
+		return
+	}
 	eng := globalResEng
-	store := getSphereService().GetStore()
+	store := svc.GetStore()
 
 	switch r.Method {
 	case http.MethodGet:
@@ -61,7 +65,10 @@ func HandleSphereResearch(w http.ResponseWriter, r *http.Request) {
 // HandleSphereResearchClips handles adding and listing evidence clippings.
 func HandleSphereResearchClips(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	getSphereService()
+	if _, sphereErr := getSphereService(); sphereErr != nil {
+		sphereUnavailable(w, sphereErr)
+		return
+	}
 	eng := globalResEng
 
 	switch r.Method {
@@ -110,7 +117,10 @@ func HandleSphereResearchBriefing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	getSphereService()
+	if _, sphereErr := getSphereService(); sphereErr != nil {
+		sphereUnavailable(w, sphereErr)
+		return
+	}
 	eng := globalResEng
 	projectID := r.URL.Query().Get("project_id")
 

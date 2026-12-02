@@ -69,7 +69,7 @@ func TestPersonalCoreContextIncludesConfiguredTraits(t *testing.T) {
 func TestPersonalStoreSealsProfileAndMemoriesAtRest(t *testing.T) {
 	base := filepath.Join(t.TempDir(), "personal")
 	store := NewPersonalStore(base)
-	profile := PersonalProfile{DisplayName: "Masterboard", Notes: "private personal profile value"}
+	profile := PersonalProfile{DisplayName: "Operator", Notes: "private personal profile value"}
 	if err := store.SaveProfile(profile); err != nil {
 		t.Fatalf("SaveProfile failed: %v", err)
 	}
@@ -88,14 +88,14 @@ func TestPersonalStoreSealsProfileAndMemoriesAtRest(t *testing.T) {
 		t.Fatal("personal data was written in plaintext")
 	}
 	loaded, err := store.LoadProfile()
-	if err != nil || loaded.DisplayName != "Masterboard" {
+	if err != nil || loaded.DisplayName != "Operator" {
 		t.Fatalf("sealed profile could not be loaded: %+v err=%v", loaded, err)
 	}
 }
 
 func TestPersonalSetupFallbackRejectsSecretLikeProfileFields(t *testing.T) {
 	profile := fallbackPersonalProfileFromSetup(map[string]string{
-		"display_name":    "Masterboard",
+		"display_name":    "Operator",
 		"preferred_tone":  "direkt und locker",
 		"assistant_style": "wie ein Bro, der Kontext behält",
 		"interests":       "Coding, YouTube, Musik",
@@ -107,7 +107,7 @@ func TestPersonalSetupFallbackRejectsSecretLikeProfileFields(t *testing.T) {
 	if clean != profile.Notes {
 		t.Fatalf("secret-like generated field should fall back, got %q", clean)
 	}
-	if profile.DisplayName != "Masterboard" || len(profile.Interests) == 0 || len(profile.Goals) == 0 {
+	if profile.DisplayName != "Operator" || len(profile.Interests) == 0 || len(profile.Goals) == 0 {
 		t.Fatalf("fallback profile was not built from setup answers: %+v", profile)
 	}
 }

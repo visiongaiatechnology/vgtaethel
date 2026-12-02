@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -14,17 +15,34 @@ import (
 	"go-aethel/system"
 )
 
-func TestBetaV4ReleaseIdentityIsConsistent(t *testing.T) {
-	if system.ProductVersion != "1.0.0-beta.4" {
-		t.Fatalf("unexpected product version %q", system.ProductVersion)
+// TestReleaseIdentityIsConsistent proves the operator sees one version everywhere.
+//
+// The expected values are derived from system.ProductVersion and
+// system.ProductDisplayVersion rather than written out here. That is the point: a version
+// bump then touches the surfaces, and this test fails if any of them was missed — instead
+// of requiring the test itself to be edited, which is how a release identity drifts.
+func TestReleaseIdentityIsConsistent(t *testing.T) {
+	version := system.ProductVersion
+	display := system.ProductDisplayVersion
+	if strings.TrimSpace(version) == "" || strings.TrimSpace(display) == "" {
+		t.Fatal("the product version constants are empty")
+	}
+
+	// The display label has to name the same release the semantic version does: display
+	// "V4.2" must sit inside "1.0.0-beta.4.2". Without this the two can drift silently
+	// and the interface announces a build the backend does not report.
+	digits := strings.TrimPrefix(display, "V")
+	if !strings.Contains(version, digits) {
+		t.Fatalf("display version %q does not match product version %q: the beta segment %q is absent",
+			display, version, digits)
 	}
 
 	files := map[string][]string{
-		"wails.json":                            {`"productVersion": "1.0.0-beta.4"`, "Beta V4"},
-		filepath.Join("frontend", "index.html"): {"BETA V4", "SOVEREIGN INTELLIGENCE BUILD"},
-		filepath.Join("build", "windows", "installer", "aethel.iss"):       {`#define AppVersion "1.0.0-beta.4"`},
-		filepath.Join("docs", "project", "RELEASE_NOTES.md"):               {"1.0.0-beta.4", "BETA V4"},
-		filepath.Join("..", ".github", "workflows", "windows-release.yml"): {"1.0.0-beta.4-dev"},
+		"wails.json":                            {`"productVersion": "` + version + `"`, "Aethel " + display},
+		filepath.Join("frontend", "index.html"): {display, "SOVEREIGN INTELLIGENCE BUILD"},
+		filepath.Join("build", "windows", "installer", "aethel.iss"):       {`#define AppVersion "` + version + `"`},
+		filepath.Join("docs", "project", "RELEASE_NOTES.md"):               {version, display},
+		filepath.Join("..", ".github", "workflows", "windows-release.yml"): {version + "-dev"},
 	}
 	for path, required := range files {
 		content, err := os.ReadFile(path)
@@ -35,6 +53,55 @@ func TestBetaV4ReleaseIdentityIsConsistent(t *testing.T) {
 			if !strings.Contains(string(content), marker) {
 				t.Errorf("%s is missing release marker %q", path, marker)
 			}
+		}
+	}
+
+	// Every interface surface that carries the identity must also be free of previous V4 labels.
+	interfaceFiles := []string{
+		filepath.Join("frontend", "index.html"),
+		filepath.Join("frontend", "modules", "i18n.js"),
+		filepath.Join("frontend", "modules", "shadow_osint.js"),
+		filepath.Join("frontend", "modules", "shadow_panels.js"),
+		filepath.Join("frontend", "modules", "sphere", "apps", "dashboard.js"),
+		filepath.Join("frontend", "modules", "sphere", "apps", "planner.js"),
+	}
+	versionToken := regexp.MustCompile(`(?i)BETA V4(?:\.2)?|Aethel Beta 4(?:\.2)?`)
+	for _, path := range interfaceFiles {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read interface file %s: %v", path, err)
+		}
+		text := string(content)
+		for _, match := range versionToken.FindAllStringIndex(text, -1) {
+			line := 1 + strings.Count(text[:match[0]], "\n")
+			t.Errorf("%s:%d still carries a previous V4 identity %q",
+				path, line, text[match[0]:match[1]])
+		}
+	}
+}
+
+// TestInterfaceVersionMarkersUseTheCurrentDisplayVersion covers the markers that carry no
+// file-path relationship to the constants.
+func TestInterfaceVersionMarkersUseTheCurrentDisplayVersion(t *testing.T) {
+	display := system.ProductDisplayVersion
+	if display == "" {
+		t.Fatal("the display version is empty")
+	}
+	markers := map[string]string{
+		filepath.Join("frontend", "modules", "shadow_osint.js"):  display + " // LOCAL SOVEREIGN",
+		filepath.Join("frontend", "modules", "shadow_panels.js"): display + " // LOCAL SOVEREIGN",
+	}
+	// dashboard.js used to carry the identity only inside a fabricated sample plan
+	// ("Aethel Beta 4.2 Release at 60% ERREICHT") that batch 1/4 removed. The dashboard no
+	// longer displays a version, so requiring the marker there would force the fabricated
+	// string back into the file. The legacy-identity sweep above still scans it.
+	for path, marker := range markers {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		if !strings.Contains(string(content), marker) {
+			t.Errorf("%s does not carry the current display identity %q", path, marker)
 		}
 	}
 }

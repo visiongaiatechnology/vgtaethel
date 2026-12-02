@@ -1,0 +1,98 @@
+[
+    {
+        "time_tag":  "2026-11-30T13:15:00Z",
+        "satellite":  18,
+        "flux":  1.8117108345031738,
+        "energy":  "\u003e=1 MeV"
+    },
+    {
+        "time_tag":  "2026-11-30T13:15:00Z",
+        "satellite":  18,
+        "flux":  0.2425534874200821,
+        "energy":  "\u003e=10 MeV"
+    },
+    {
+        "time_tag":  "2026-11-30T13:15:00Z",
+        "satellite":  18,
+        "flux":  0.19737188518047333,
+        "energy":  "\u003e=100 MeV"
+    },
+    {
+        "time_tag":  "2026-11-30T13:15:00Z",
+        "satellite":  18,
+        "flux":  0.2002331018447876,
+        "energy":  "\u003e=30 MeV"
+    },
+    {
+        "time_tag":  "2026-11-30T13:15:00Z",
+        "satellite":  18,
+        "flux":  0.29769718647003174,
+        "energy":  "\u003e=5 MeV"
+    },
+    {
+        "time_tag":  "2026-11-30T13:15:00Z",
+        "satellite":  18,
+        "flux":  0.19915823638439178,
+        "energy":  "\u003e=50 MeV"
+    },
+    {
+        "time_tag":  "2026-11-30T13:15:00Z",
+        "satellite":  18,
+        "flux":  0.18803583085536957,
+        "energy":  "\u003e=500 MeV"
+    },
+    {
+        "time_tag":  "2026-11-30T13:15:00Z",
+        "satellite":  18,
+        "flux":  0.19870947301387787,
+        "energy":  "\u003e=60 MeV"
+    },
+    {
+        "time_tag":  "2026-11-30T13:20:00Z",
+        "satellite":  18,
+        "flux":  2.7665774822235107,
+        "energy":  "\u003e=1 MeV"
+    },
+    {
+        "time_tag":  "2026-11-30T13:20:00Z",
+        "satellite":  18,
+        "flux":  0.2332661896944046,
+        "energy":  "\u003e=10 MeV"
+    },
+    {
+        "time_tag":  "2026-11-30T13:20:00Z",
+        "satellite":  18,
+        "flux":  0.21950209140777588,
+        "energy":  "\u003e=100 MeV"
+    },
+    {
+        "time_tag":  "2026-11-30T13:20:00Z",
+        "satellite":  18,
+        "flux":  0.2232418656349182,
+        "energy":  "\u003e=30 MeV"
+    },
+    {
+        "time_tag":  "2026-11-30T13:20:00Z",
+        "satellite":  18,
+        "flux":  0.24140259623527527,
+        "energy":  "\u003e=5 MeV"
+    },
+    {
+        "time_tag":  "2026-11-30T13:20:00Z",
+        "satellite":  18,
+        "flux":  0.22130684554576874,
+        "energy":  "\u003e=50 MeV"
+    },
+    {
+        "time_tag":  "2026-11-30T13:20:00Z",
+        "satellite":  18,
+        "flux":  0.208040252327919,
+        "energy":  "\u003e=500 MeV"
+    },
+    {
+        "time_tag":  "2026-11-30T13:20:00Z",
+        "satellite":  18,
+        "flux":  0.22083255648612976,
+        "energy":  "\u003e=60 MeV"
+    }
+]

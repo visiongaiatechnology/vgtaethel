@@ -1,0 +1,409 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   VGT AETHEL — BROWSER SIDECAR
+   ═══════════════════════════════════════════════════════════════════════════
+
+   The live viewport of the agent's browser, as a sidecar beside the work surface.
+
+   COMPOSITION — SIDECAR INSPECTOR. The picture is the content, so it gets a column of
+   its own rather than a strip under the conversation. The chat narrows and stays
+   operable; the operator keeps reading and typing while watching. A bottom strip made
+   the conversation and the viewport compete for the same vertical space, and the
+   conversation always won because it is the taller element.
+
+   SCOPING. Every rule here is gated on `.has-browser-sidecar` on the view container.
+   That container holds nineteen view panels, and turning it into a flex row
+   unconditionally would restyle all of them to solve a problem that concerns one. With
+   the marker absent, the layout is exactly what it was.
+
+   COLLAPSED. Collapsing narrows the sidecar to a rail rather than removing it. The state
+   and the page stay readable, so collapsing never hides the fact that the agent is
+   browsing — and a panel that vanishes entirely is one the operator cannot find again.
+
+   DETACHED. A detached sidecar leaves a stub in place rather than closing the column.
+   The layout must not jump when the view moves to another monitor, and the stub is the
+   way back.
+
+   SECURITY PRODUCT RULE. No scanlines, no glow, no fake terminal, no reticle. The frame
+   is bounded by a hairline and the state is stated in words. This is an evidentiary
+   viewport: the operator is checking what the agent actually did.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* The view container becomes a row only when the sidecar is present. Hidden views are
+   display:none, so exactly one view and the sidecar share the row. */
+.console-container.has-browser-sidecar {
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    min-height: 0;
+}
+
+.console-container.has-browser-sidecar > .viewport-panel:not(.hidden) {
+    flex: 1 1 auto;
+    /* min-width:0 is what lets the chat actually shrink. Without it a flex item refuses to
+       go below its content width and the sidecar is pushed off the screen edge. */
+    min-width: 0;
+}
+
+.browser-live {
+    --bl-rule: rgba(120, 190, 214, 0.14);
+    --bl-tone: var(--a-text-micro);
+
+    flex: 0 0 auto;
+    width: clamp(340px, 36vw, 760px);
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-left: 1px solid var(--bl-rule);
+    background: linear-gradient(180deg, rgba(9, 24, 33, 0.55), rgba(3, 11, 17, 0.5));
+    font-family: var(--a-font-tech);
+    transition: width 180ms var(--a-ease, ease);
+}
+
+.browser-live[data-tone="active"] { --bl-tone: var(--a-cyan); }
+.browser-live[data-tone="live"] { --bl-tone: var(--a-mint); }
+.browser-live[data-tone="fault"] { --bl-tone: var(--a-red); }
+.browser-live[data-stale="true"] { --bl-tone: var(--a-gold); }
+
+/* ── collapsed rail ──────────────────────────────────────────────────────── */
+
+.browser-live[data-expanded="false"] {
+    width: 42px;
+}
+
+.browser-live[data-expanded="false"] .browser-live-urlrow,
+.browser-live[data-expanded="false"] .browser-live-stage,
+.browser-live[data-expanded="false"] .browser-live-foot,
+.browser-live[data-expanded="false"] .browser-live-identity,
+.browser-live[data-expanded="false"] .browser-live-controls > *:not(.browser-live-toggle) {
+    display: none;
+}
+
+.browser-live[data-expanded="false"] .browser-live-head {
+    padding: 10px 0;
+    justify-content: center;
+    border-bottom: none;
+}
+
+/* The toggle turns on its side and reads upward, so the collapsed rail still says what it
+   is instead of becoming an unlabelled icon strip. */
+.browser-live[data-expanded="false"] .browser-live-toggle {
+    writing-mode: vertical-rl;
+    padding: 10px 4px;
+    letter-spacing: 0.16em;
+}
+
+/* ── header ──────────────────────────────────────────────────────────────── */
+
+.browser-live-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex: 0 0 auto;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--bl-rule);
+}
+
+.browser-live-identity {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+/* A state indicator: small, flat, and never the only signal — the state word is beside
+   it. It pulses only while a capture is actually in flight. */
+.browser-live-dot {
+    flex: 0 0 auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--bl-tone);
+    opacity: 0.85;
+}
+
+.browser-live[data-tone="active"] .browser-live-dot {
+    animation: browser-live-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes browser-live-pulse {
+    0%, 100% { opacity: 0.9; }
+    50% { opacity: 0.3; }
+}
+
+.browser-live-state {
+    flex: 0 0 auto;
+    color: var(--bl-tone);
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+}
+
+.browser-live-title {
+    min-width: 0;
+    color: var(--a-text);
+    font-family: var(--a-font-ui);
+    font-size: 11.5px;
+    letter-spacing: -0.003em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.browser-live-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+}
+
+.browser-live-age {
+    color: var(--bl-tone);
+    font-size: 8px;
+    letter-spacing: 0.06em;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.browser-live-btn {
+    border: 1px solid var(--bl-rule);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--a-text-dim);
+    padding: 4px 7px;
+    font: 700 7.5px var(--a-font-tech);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color 120ms ease, border-color 120ms ease;
+}
+
+.browser-live-btn:hover {
+    color: var(--a-text);
+    border-color: rgba(120, 190, 214, 0.34);
+}
+
+.browser-live-btn:focus-visible {
+    outline: 2px solid var(--a-cyan);
+    outline-offset: 2px;
+}
+
+/* ── url line ────────────────────────────────────────────────────────────── */
+
+.browser-live-urlrow {
+    flex: 0 0 auto;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--bl-rule);
+    background: rgba(3, 11, 17, 0.35);
+}
+
+.browser-live-url {
+    display: block;
+    color: var(--a-text-soft);
+    font-size: 9px;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ── stage ───────────────────────────────────────────────────────────────── */
+
+.browser-live-stage {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    /* The stage is the scroll region: a full page is taller than any sensible column, and
+       scaling it down to fit would make the text unreadable — which defeats the purpose of
+       showing what the agent read. */
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: #05090d;
+    scrollbar-gutter: stable;
+}
+
+.browser-live-frame {
+    display: block;
+    width: 100%;
+    height: auto;
+    object-fit: contain;
+    object-position: top center;
+}
+
+.browser-live-frame.hidden,
+.browser-live-placeholder.hidden {
+    display: none;
+}
+
+.browser-live-placeholder {
+    margin: 0;
+    padding: 22px 16px;
+    max-width: 54ch;
+    color: var(--a-text-micro);
+    font-family: var(--a-font-ui);
+    font-size: 11.5px;
+    line-height: 1.55;
+}
+
+/* ── foot ────────────────────────────────────────────────────────────────── */
+
+.browser-live-foot {
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 7px 12px 9px;
+    border-top: 1px solid var(--bl-rule);
+    color: var(--a-text-micro);
+    font-family: var(--a-font-ui);
+    font-size: 10px;
+    line-height: 1.5;
+}
+
+.browser-live-foot:empty {
+    display: none;
+}
+
+/* ── detached stub ───────────────────────────────────────────────────────── */
+
+/* While the view lives in its own window the column keeps its width. The layout must not
+   jump when the operator moves the view to another monitor, and this is the way back. */
+.browser-live[data-detached="true"] .browser-live-stage,
+.browser-live[data-detached="true"] .browser-live-urlrow,
+.browser-live[data-detached="true"] .browser-live-foot {
+    display: none;
+}
+
+.browser-live-detached-note {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 22px 16px;
+    color: var(--a-text-micro);
+    font-family: var(--a-font-ui);
+    font-size: 11.5px;
+    line-height: 1.55;
+}
+
+.browser-live-detached-note.hidden {
+    display: none;
+}
+
+/* Motion here explains an ongoing capture, so it is the first thing to go. */
+@media (prefers-reduced-motion: reduce) {
+    .browser-live { transition: none; }
+    .browser-live[data-tone="active"] .browser-live-dot { animation: none; }
+    .browser-live-btn { transition: none; }
+}
+
+/* Narrow work surfaces: the sidecar would leave too little room for the conversation, so
+   it becomes a strip below it instead of a column beside it. The composition changes
+   rather than the column being squeezed to nothing.
+
+   COLLAPSED MUST BE VISIBLY SMALLER AT EVERY WIDTH. The previous version of this block set
+   `width: auto !important` for both states and re-showed the identity line when collapsed,
+   so at this size collapsing removed the picture and nothing else: the panel measured the
+   same before and after and read as a control that does nothing. Here the collapsed strip
+   is a single compact row with an explicit height, and the difference is unmistakable. */
+@media (max-width: 1180px) {
+    .console-container.has-browser-sidecar { flex-direction: column; }
+    .console-container.has-browser-sidecar > .viewport-panel:not(.hidden) { flex: 1 1 auto; }
+    .browser-live {
+        width: auto !important;
+        border-left: none;
+        border-top: 1px solid var(--bl-rule);
+        max-height: 46vh;
+    }
+    .browser-live[data-expanded="false"] {
+        width: auto !important;
+        max-height: 34px;
+        min-height: 34px;
+        overflow: hidden;
+    }
+    .browser-live[data-expanded="false"] .browser-live-head {
+        padding: 0 12px;
+        height: 34px;
+        justify-content: space-between;
+        border-bottom: none;
+    }
+    /* The identity stays on one line and truncates, rather than wrapping into a tall
+       block that would defeat the fixed height above. */
+    .browser-live[data-expanded="false"] .browser-live-identity {
+        display: flex;
+        min-width: 0;
+        flex: 1 1 auto;
+    }
+    .browser-live[data-expanded="false"] .browser-live-title {
+        font-size: 10.5px;
+    }
+    .browser-live[data-expanded="false"] .browser-live-controls > *:not(.browser-live-toggle) {
+        display: none;
+    }
+    .browser-live[data-expanded="false"] .browser-live-toggle {
+        writing-mode: horizontal-tb;
+        flex: 0 0 auto;
+    }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   AETHEL GLOBAL MOTION / COMPOSITOR BUDGET  (perf_lifecycle.js contract)
+   --------------------------------------------------------------------------
+   This file is the LAST stylesheet linked from index.html on purpose: these
+   guards must win over earlier `animation: ... !important` shorthands.
+
+   1. `html.aethel-motion-paused`  — set by frontend/modules/perf_lifecycle.js
+      while the window is hidden / minimised. Decorative CSS animations stop,
+      so a backgrounded Aethel window stops burning compositor frames.
+   2. `prefers-reduced-motion: reduce` — operator preference disables decorative
+      motion app-wide (boot field, orbs, pulses, status dots).
+   3. `[data-aethel-inactive="1"]` — a view that is mounted but not visible has
+      its animations paused as well (belt and braces next to `.hidden`).
+   Measured baseline/after: go-aethel/docs/evidence/perf_*.json
+   ══════════════════════════════════════════════════════════════════════════ */
+html.aethel-motion-paused *,
+html.aethel-motion-paused *::before,
+html.aethel-motion-paused *::after,
+html[data-aethel-visibility="hidden"] *,
+html[data-aethel-visibility="hidden"] *::before,
+html[data-aethel-visibility="hidden"] *::after {
+    animation-play-state: paused !important;
+    transition-property: none !important;
+}
+
+.viewport-panel[data-aethel-inactive="1"] *,
+.viewport-panel[data-aethel-inactive="1"] *::before,
+.viewport-panel[data-aethel-inactive="1"] *::after {
+    animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        animation-delay: 0ms !important;
+        transition-duration: 0.001ms !important;
+        transition-delay: 0ms !important;
+        scroll-behavior: auto !important;
+    }
+    .splash-stars,
+    .splash-orbit,
+    .splash-emblem,
+    .splash-progress-value,
+    .readout-dot,
+    .voice-sphere,
+    .voice-sphere::before,
+    .voice-sphere::after,
+    .sphere-aethel-core::before,
+    .sphere-aethel-orbit {
+        animation: none !important;
+    }
+}

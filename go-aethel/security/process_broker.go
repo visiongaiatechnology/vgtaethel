@@ -16,6 +16,12 @@ import (
 	"time"
 )
 
+// MaximumProcessArguments is the argv-length ceiling enforced for every brokered
+// child. It is exported so callers that prepend fixed hardening options to an
+// argv (e.g. the git preamble in skills/skills_sys.go) compute their remaining
+// caller budget from the same single number instead of duplicating the literal.
+const MaximumProcessArguments = 32
+
 type ProcessLimits struct {
 	Timeout          time.Duration
 	MaximumCPUTime   time.Duration
@@ -50,6 +56,34 @@ type ProcessBroker struct {
 
 var DefaultProcessBroker = NewProcessBroker()
 
+// AethelNetworkEnvironmentVariable marks the network policy declared for a
+// brokered child process.
+const AethelNetworkEnvironmentVariable = "AETHEL_NETWORK"
+
+// AethelNetworkDenyEnvironment is injected into every brokered child process.
+//
+// LIMITATION (FIND-005) — STATUS: NOT_ENFORCED at the operating-system level.
+// The broker applies no network egress filter: there is no firewall rule, no
+// AppContainer/network-capability removal and no WFP filter. The Windows Job
+// Object attached in attachProcessLimits limits lifetime, memory and process
+// count, not sockets. Standard runtimes (git, go, node, npm, python) do not read
+// AETHEL_NETWORK, so the variable is a declaration for cooperating tooling and
+// for audit/inspection — not a sandbox boundary.
+//
+// What is actually enforced and tested is narrower and must not be overstated:
+//   - sys_exec_cmd only launches a closed allowlist of fixed binaries and,
+//     for git/go, only local/read-only subcommands (no clone/fetch/pull/push,
+//     no go run/generate/tool, no go mod download/tidy);
+//   - the child environment strips ambient secrets/proxies and pins tool-level
+//     network switches that the tools do honour (GOPROXY=off for the Go
+//     toolchain, GIT_TERMINAL_PROMPT=0 for git);
+//   - Execute() rejects any request that asks for network authority.
+//
+// A general-purpose network egress boundary for child processes still requires
+// OS-level enforcement (firewall/AppContainer/WFP) which is not implemented
+// here and is therefore reported as a documented residual risk, not a fix.
+const AethelNetworkDenyEnvironment = AethelNetworkEnvironmentVariable + "=deny"
+
 func NewProcessBroker() *ProcessBroker {
 	return &ProcessBroker{active: make(map[int]*os.Process)}
 }
@@ -62,7 +96,7 @@ func (broker *ProcessBroker) Execute(ctx context.Context, request ProcessRequest
 	if err != nil {
 		return ProcessResult{}, err
 	}
-	isolatedTemp, err := os.MkdirTemp("", "aethel-process-*")
+	isolatedTemp, err := os.MkdirTemp("", "aethel-process-*") // #nosec G302 -- MkdirTemp uses 0700 by default and is chmodded to 0700 immediately below.
 	if err != nil {
 		return ProcessResult{}, errors.New("isolated process temp directory unavailable")
 	}
@@ -74,7 +108,7 @@ func (broker *ProcessBroker) Execute(ctx context.Context, request ProcessRequest
 	defer cancel()
 	cmd := exec.CommandContext(timeoutContext, request.Executable, request.Arguments...)
 	cmd.Dir = request.WorkingDir
-	cmd.Env = append(sanitizeProcessEnvironment(request.Environment), "TEMP="+isolatedTemp, "TMP="+isolatedTemp, "AETHEL_NETWORK="+networkPolicyValue(request.Limits))
+	cmd.Env = brokerChildEnvironment(request, isolatedTemp)
 	if err := configureRestrictedProcess(cmd); err != nil {
 		return ProcessResult{}, err
 	}
@@ -147,7 +181,7 @@ func validateProcessRequest(request ProcessRequest) (ProcessRequest, error) {
 	if request.Executable == "." || !filepath.IsAbs(request.Executable) {
 		return ProcessRequest{}, errors.New("process executable must be an absolute allowlisted path")
 	}
-	if len(request.Arguments) > 32 {
+	if len(request.Arguments) > MaximumProcessArguments {
 		return ProcessRequest{}, errors.New("process argument limit exceeded")
 	}
 	if request.Limits.Timeout <= 0 || request.Limits.Timeout > time.Minute {
@@ -209,8 +243,13 @@ func validEgressHost(host string) bool {
 }
 
 func sanitizeProcessEnvironment(values []string) []string {
-	allowed := map[string]bool{"SYSTEMROOT": true, "WINDIR": true, "PATH": true, "GOTOOLCHAIN": true, "GOENV": true, "GOFLAGS": true, "LANG": true}
-	result := make([]string, 0, len(values)+2)
+	allowed := map[string]bool{
+		"SYSTEMROOT": true, "WINDIR": true, "PATH": true, "GOTOOLCHAIN": true,
+		"GOENV": true, "GOFLAGS": true, "GOPROXY": true, "LANG": true,
+		"GIT_TERMINAL_PROMPT": true, "GIT_CONFIG_NOSYSTEM": true,
+		"GIT_CONFIG_GLOBAL": true, "GIT_PAGER": true, "PAGER": true,
+	}
+	result := make([]string, 0, len(values)+3)
 	for _, value := range values {
 		key, _, found := strings.Cut(value, "=")
 		if found && allowed[strings.ToUpper(strings.TrimSpace(key))] && !strings.ContainsAny(value, "\x00\r\n") {
@@ -220,11 +259,14 @@ func sanitizeProcessEnvironment(values []string) []string {
 	return result
 }
 
-func networkPolicyValue(limits ProcessLimits) string {
-	if !limits.AllowNetwork {
-		return "deny"
-	}
-	return "allow:" + strings.Join(limits.EgressHosts, ",")
+// brokerChildEnvironment is the single place that composes the environment of a
+// brokered child. It strips caller-supplied values outside the allowlist,
+// overwrites TEMP/TMP with the isolated directory and appends the declared
+// network policy last so a caller can never override AETHEL_NETWORK.
+func brokerChildEnvironment(request ProcessRequest, isolatedTemp string) []string {
+	environment := sanitizeProcessEnvironment(request.Environment)
+	environment = append(environment, "TEMP="+isolatedTemp, "TMP="+isolatedTemp, AethelNetworkDenyEnvironment)
+	return environment
 }
 
 type boundedProcessBuffer struct {

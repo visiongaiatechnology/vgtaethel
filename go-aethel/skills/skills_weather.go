@@ -1,11 +1,11 @@
 package skills
 
 import (
-	"go-aethel/security"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go-aethel/security"
 	"io"
 	"net/http"
 	"net/url"

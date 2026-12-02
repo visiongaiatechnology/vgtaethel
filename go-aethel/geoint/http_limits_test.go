@@ -16,4 +16,3 @@ func TestReadBoundedBody(t *testing.T) {
 		t.Fatal("expected oversized upstream payload to be rejected")
 	}
 }
-

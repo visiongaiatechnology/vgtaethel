@@ -49,5 +49,3 @@ func KernelLogs() []Activity {
 	copy(out, kernelLogs)
 	return out
 }
-
-

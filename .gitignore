@@ -54,3 +54,34 @@ Desktop.ini
 aethel-github*/
 .aethel_cartography.md
 go-aethel/design-review-*.png
+
+# Internal working artifacts - local baseline only, never part of a public release
+Next.md
+**/docs/SPHERE_PRODUCTIZATION.md
+**/docs/VGT100_AETHEL_AUDIT.md
+**/docs/evidence/
+AGENTS.md
+_tmp_*
+**/_tmp_*
+# Runtime DLL artifacts (release packaging only)
+**/*.dll
+**/docs/sphere_productization_gap.json
+**/docs/AETHEL_MASTER_PLAN_15.md
+**/docs/VGT100_AETHEL_AUDIT_R2.md
+
+# Release metadata is generated from a built artefact, not source.
+**/build/release/
+**/docs/RELEASE_GATE_DECISION.md
+**/docs/VGT100_AETHEL_AUDIT_R5.md
+**/docs/RELEASE_READINESS_FINAL.md
+**/docs/GOSEC_TRIAGE.md
+
+# Python bytecode from local QA harness runs.
+__pycache__/
+*.pyc
+
+
+# Additional internal notes / obsolete metadata
+**/docs/AGENT_HARDENING.md
+**/docs/project/task.md
+go-aethel/Info.txt

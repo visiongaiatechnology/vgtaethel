@@ -4,6 +4,8 @@
 
 import { state } from '../../state.js';
 import { contextBus } from '../context_bus.js';
+import { createRelationsSection } from '../relations_section.js';
+import { mountAttachmentSection } from '../attachment_section.js';
 
 let plansList = [];
 let activePlan = null;
@@ -55,10 +57,20 @@ export async function renderPlannerApp(body) {
                 const data = await res.json();
                 plansList = data.plans || [];
                 if (plansList.length === 0) {
-                    await createDefaultSamplePlan();
+                    // An empty workspace is a state, not an invitation to invent work. This
+                    // previously fabricated a dummy release plan with fake milestones and a
+                    // 60% progress figure, which the operator then saw as their own project.
+                    renderNoPlans(content);
                     return;
                 }
                 activePlan = plansList[0];
+                // A dashboard deep link carries the entity to select. It is consumed once.
+                const pendingSelection = window.__aethelSphereSelection;
+                if (pendingSelection && pendingSelection.app === 'planner' && pendingSelection.objectId) {
+                    const selected = plansList.find(p => p.id === pendingSelection.objectId);
+                    if (selected) activePlan = selected;
+                    delete window.__aethelSphereSelection;
+                }
                 updatePlanSelect();
                 renderPlanDetails();
             }
@@ -72,7 +84,10 @@ export async function renderPlannerApp(body) {
         plansList.forEach(p => {
             const opt = document.createElement('option');
             opt.value = p.id;
-            opt.textContent = `${p.title} (${p.progress_pct || 0}%)`;
+            // Clamped for the same reason as the detail view: a percentage outside 0-100 is a data
+        // fault, and rendering it verbatim hides that.
+        const optionProgress = Math.min(100, Math.max(0, Number(p.progress_pct) || 0));
+        opt.textContent = `${p.title} (${optionProgress}%)`;
             if (activePlan && p.id === activePlan.id) opt.selected = true;
             planSelect.appendChild(opt);
         });
@@ -82,6 +97,17 @@ export async function renderPlannerApp(body) {
         activePlan = plansList.find(p => p.id === planSelect.value);
         renderPlanDetails();
     });
+
+    // An empty workspace says so. It does not manufacture a plan to have something to show.
+    // The sample this replaces carried a title, three milestones and a progress figure that
+    // nobody had measured, and the operator had no way to tell that from real work.
+    function renderNoPlans(container) {
+        container.replaceChildren();
+        const empty = document.createElement('div');
+        empty.style.cssText = 'text-align:center; padding:40px 10px; color:var(--vgt-text-dim); font-size:11px; line-height:1.7;';
+        empty.textContent = 'Noch keine Pläne vorhanden. Klicke auf "+ NEUER PLAN", um einen anzulegen.';
+        container.appendChild(empty);
+    }
 
     function renderPlanDetails() {
         content.replaceChildren();
@@ -114,12 +140,26 @@ export async function renderPlannerApp(body) {
         progBox.style.cssText = 'display:flex; flex-direction:column; gap:4px;';
         const progLabel = document.createElement('small');
         progLabel.style.cssText = 'font-size:9px; color:var(--vgt-text-dim); display:flex; justify-content:space-between;';
-        progLabel.innerHTML = `<span>FORTSCHRITT</span><span>${activePlan.progress_pct || 0}%</span>`;
+
+        // progress_pct is numeric by contract but was never coerced, and it went into
+        // innerHTML. A string value from the API would therefore have been markup. It is
+        // clamped to a number and written as text: a percentage outside 0-100 is a data
+        // fault, and rendering "137%" or a negative width would be a silent one.
+        const progressValue = Math.min(100, Math.max(0, Number(activePlan.progress_pct) || 0));
+
+        const progName = document.createElement('span');
+        progName.textContent = 'FORTSCHRITT';
+        const progValue = document.createElement('span');
+        progValue.textContent = `${progressValue}%`;
+        progLabel.append(progName, progValue);
 
         const progTrack = document.createElement('div');
         progTrack.style.cssText = 'height:6px; background:rgba(255,255,255,0.1); border-radius:3px; overflow:hidden;';
         const progFill = document.createElement('div');
-        progFill.style.cssText = `height:100%; width:${activePlan.progress_pct || 0}%; background:var(--vgt-cyan);`;
+        // The clamped value, not the raw field. cssText is parsed as CSS, so an
+        // uncoerced string here is a style-injection sink: a value carrying a `;` and
+        // further declarations would be applied rather than rejected.
+        progFill.style.cssText = `height:100%; width:${progressValue}%; background:var(--vgt-cyan);`;
         progTrack.appendChild(progFill);
         progBox.append(progLabel, progTrack);
 
@@ -141,7 +181,18 @@ export async function renderPlannerApp(body) {
 
             const mName = document.createElement('span');
             mName.style.cssText = 'font-size:11px; font-weight:bold; color:#fff; display:flex; align-items:center; gap:6px;';
-            mName.innerHTML = `<span style="color:${m.completed ? 'var(--vgt-green)' : 'var(--vgt-orange)'};">${m.completed ? '✓' : '○'}</span> Meilenstein ${idx+1}: ${m.title}`;
+
+            // `m.title` is a milestone title from the plan, so it is operator- and
+            // agent-authored. It was interpolated into innerHTML, where a title containing a
+            // tag executed when the plan was opened.
+            const marker = document.createElement('span');
+            marker.style.color = m.completed ? 'var(--vgt-green)' : 'var(--vgt-orange)';
+            marker.textContent = m.completed ? '✓' : '○';
+
+            const label = document.createElement('span');
+            label.textContent = `Meilenstein ${idx + 1}: ${m.title}`;
+
+            mName.append(marker, label);
 
             mTop.appendChild(mName);
             mCard.appendChild(mTop);
@@ -149,36 +200,15 @@ export async function renderPlannerApp(body) {
         });
 
         content.appendChild(mSection);
-    }
 
-    async function createDefaultSamplePlan() {
-        const defaultPlan = {
-            title: 'Aethel Beta 4 Release',
-            objective: 'Sphere 2.0 Personal Operations Workspace fertigstellen, Security-Audit bestehen & Release',
-            status: 'active',
-            progress_pct: 60,
-            milestones: [
-                { id: 'M1', title: 'Sphere 2.0 Backend & Object Store', completed: true, order: 1 },
-                { id: 'M2', title: 'Modular Frontend Window Manager & Apps', completed: true, order: 2 },
-                { id: 'M3', title: 'Sicherheits-Audit & Verifikation (Diamant)', completed: false, order: 3 }
-            ]
-        };
-        try {
-            const res = await fetch(`${state.API_BASE}/v1/sphere/plans`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(defaultPlan)
-            });
-            if (res.ok) {
-                const created = await res.json();
-                plansList = [created];
-                activePlan = created;
-                updatePlanSelect();
-                renderPlanDetails();
-            }
-        } catch (e) {
-            console.error('Failed to create sample plan', e);
-        }
+        // 3. Typed relations for the plan record (shared panel; previously Writer-only).
+        content.appendChild(createRelationsSection({ objectId: activePlan.id, title: `Verknüpfungen für ${activePlan.title}` }));
+
+        // 4. Files attached to the plan (briefs, specifications).
+        const planFilesHost = document.createElement('div');
+        planFilesHost.style.cssText = 'flex:0 0 auto;';
+        content.appendChild(planFilesHost);
+        mountAttachmentSection(planFilesHost, () => activePlan, { title: 'PLAN-DATEIEN', emptyStatus: 'Kein Plan ausgewählt.' });
     }
 
     function openNewPlanModal() {

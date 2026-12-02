@@ -183,7 +183,7 @@ func (c *SatelliteCollector) PropagateAll(t time.Time) []GeoEntity {
 				Position: GeoPosition{
 					Latitude:  lat,
 					Longitude: lon,
-					Altitude:  altKm * 1000.0, // meters
+					Altitude:  altKm * 1000.0,       // meters
 					Velocity:  velocityKmS * 1000.0, // m/s
 					Heading:   tle.Inclination,
 					Course:    tle.Inclination,
@@ -193,16 +193,16 @@ func (c *SatelliteCollector) PropagateAll(t time.Time) []GeoEntity {
 				Confidence:     99,
 				Classification: tle.Category,
 				Metadata: map[string]any{
-					"norad_id":             tle.NoradID,
-					"name":                 tle.Name,
-					"group":                tle.Group,
-					"category":             tle.Category,
-					"inclination_deg":      tle.Inclination,
-					"mean_motion_rev_day":  tle.MeanMotion,
-					"period_minutes":       1440.0 / math.Max(0.001, tle.MeanMotion),
-					"altitude_km":          altKm,
-					"line1":                tle.Line1,
-					"line2":                tle.Line2,
+					"norad_id":            tle.NoradID,
+					"name":                tle.Name,
+					"group":               tle.Group,
+					"category":            tle.Category,
+					"inclination_deg":     tle.Inclination,
+					"mean_motion_rev_day": tle.MeanMotion,
+					"period_minutes":      1440.0 / math.Max(0.001, tle.MeanMotion),
+					"altitude_km":         altKm,
+					"line1":               tle.Line1,
+					"line2":               tle.Line2,
 				},
 			})
 		}
@@ -255,7 +255,7 @@ func PropagateKeplerian(tle TLEData, t time.Time) (lat, lon, altKm, velocityKmS 
 	// Greenwich Mean Sidereal Time (GMST) approximation
 	utcHours := float64(t.Hour()) + float64(t.Minute())/60.0 + float64(t.Second())/3600.0
 	dayOfYear := float64(t.YearDay())
-	gmstDeg := math.Mod(100.46 + 0.985647*dayOfYear + 15.0*utcHours, 360.0)
+	gmstDeg := math.Mod(100.46+0.985647*dayOfYear+15.0*utcHours, 360.0)
 
 	// RAAN progression
 	raan := tle.RAAN

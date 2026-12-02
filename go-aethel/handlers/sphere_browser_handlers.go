@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -19,7 +20,10 @@ import (
 // HandleSphereBrowserTabs handles listing open tabs and creating new tabs.
 func HandleSphereBrowserTabs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	getSphereService()
+	if _, sphereErr := getSphereService(); sphereErr != nil {
+		sphereUnavailable(w, sphereErr)
+		return
+	}
 	sm := globalBrowserMgr
 
 	switch r.Method {
@@ -58,7 +62,10 @@ func HandleSphereBrowserTabAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	getSphereService()
+	if _, sphereErr := getSphereService(); sphereErr != nil {
+		sphereUnavailable(w, sphereErr)
+		return
+	}
 	sm := globalBrowserMgr
 
 	var req struct {
@@ -128,17 +135,59 @@ func HandleSphereBrowserTabAction(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandleSphereBrowserScreenshot proxies the latest browser screenshot.
-func HandleSphereBrowserScreenshot(w http.ResponseWriter, r *http.Request) {
+// HandleSphereBrowserView reports what the agent browser is doing right now.
+//
+// The frame and its metadata are served separately on purpose: the image answers "what
+// did it look like", this answers "where was it, what was it called, how old is it, and
+// is it still working". A live view that cannot state its own freshness is one an
+// operator cannot trust, and a screenshot with no URL is a picture they have to guess
+// about.
+func HandleSphereBrowserView(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Method not allowed"})
+		return
+	}
+
+	view := skills.BrowserView()
+	payload := map[string]interface{}{
+		"status":      string(view.Status),
+		"url":         view.URL,
+		"title":       view.Title,
+		"action":      view.Action,
+		"captured_at": view.CapturedAt,
+		"failure":     view.Failure,
+		"frame":       "/v1/sphere/browser/screenshot",
+	}
+	// The age is computed here rather than in the client so every console agrees on what
+	// "stale" means, and a client with a wrong clock cannot report a fresh frame.
+	if !view.CapturedAt.IsZero() {
+		payload["age_seconds"] = int(time.Since(view.CapturedAt).Seconds())
+	}
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+// HandleSphereBrowserScreenshot serves the captured frame of the agent browser.
+func HandleSphereBrowserScreenshot(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	data, err := skills.GetLatestScreenshot()
+	path, err := skills.BrowserScreenshotPath()
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Screenshot capture failed: %v", err), http.StatusInternalServerError)
+		http.Error(w, "Screenshot path unavailable", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "image/jpeg")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	if _, err := os.Stat(path); err != nil {
+		// No frame yet is a normal state before the first navigation, not a fault. The
+		// client reads the view status to tell the two apart.
+		http.Error(w, "no browser frame captured yet", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeFile(w, r, path)
 }

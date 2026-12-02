@@ -29,41 +29,44 @@ export class GeoCameraController {
 
   focus(lat, lon, altitude = 50000, duration = 1.5) {
     if (!this.viewer || !window.Cesium) return;
-    const C = window.Cesium;
-
-    // Derive optimal perspective pitch based on altitude
     const pitchDeg = altitude < 30000 ? -30 : altitude < 150000 ? -45 : altitude < 1000000 ? -65 : -90;
-
-    this.viewer.camera.flyTo({
-      destination: C.Cartesian3.fromDegrees(lon, lat, altitude),
-      orientation: {
-        heading: this.viewer.camera.heading || 0,
-        pitch: C.Math.toRadians(pitchDeg),
-        roll: 0.0,
-      },
-      duration: duration,
-      easingFunction: C.EasingFunction.CUBIC_IN_OUT,
-    });
-
-    this.sceneState.updateCamera(lat, lon, altitude, undefined, pitchDeg);
+    const headingDeg = window.Cesium.Math.toDegrees(this.viewer.camera.heading || 0);
+    this.flyTo(lat, lon, altitude, pitchDeg, headingDeg, duration);
   }
 
   flyTo(lat, lon, altitude, pitch = -35, heading = 0, duration = 2.0) {
     if (!this.viewer || !window.Cesium) return;
     const C = window.Cesium;
+    const targetLat = Number(lat);
+    const targetLon = Number(lon);
+    const range = Math.max(800, Number(altitude) || 50000);
+    const pitchDeg = Math.max(-90, Math.min(-5, Number(pitch)));
+    const headingDeg = Number(heading) || 0;
 
-    this.viewer.camera.flyTo({
-      destination: C.Cartesian3.fromDegrees(lon, lat, altitude),
-      orientation: {
-        heading: C.Math.toRadians(heading),
-        pitch: C.Math.toRadians(pitch),
-        roll: 0.0,
-      },
-      duration: duration,
-      easingFunction: C.EasingFunction.CUBIC_IN_OUT,
-    });
+    if (pitchDeg <= -88) {
+      this.viewer.camera.flyTo({
+        destination: C.Cartesian3.fromDegrees(targetLon, targetLat, range),
+        orientation: {
+          heading: C.Math.toRadians(headingDeg),
+          pitch: C.Math.toRadians(-90),
+          roll: 0.0,
+        },
+        duration: duration,
+        easingFunction: C.EasingFunction.CUBIC_IN_OUT,
+      });
+    } else {
+      // Orbit around (lon, lat, 0) via BoundingSphere so a pitched camera places the
+      // requested coordinate in the viewport center instead of looking degrees north of it.
+      const target = C.Cartesian3.fromDegrees(targetLon, targetLat, 0);
+      const sphereRadius = Math.max(250, Math.min(25000, range * 0.01));
+      this.viewer.camera.flyToBoundingSphere(new C.BoundingSphere(target, sphereRadius), {
+        offset: new C.HeadingPitchRange(C.Math.toRadians(headingDeg), C.Math.toRadians(pitchDeg), range),
+        duration: duration,
+        easingFunction: C.EasingFunction.CUBIC_IN_OUT,
+      });
+    }
 
-    this.sceneState.updateCamera(lat, lon, altitude, heading, pitch);
+    this.sceneState.updateCamera(targetLat, targetLon, range, headingDeg, pitchDeg);
   }
 
   focusRegion(regionKey, duration = 2.0) {

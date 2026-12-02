@@ -64,7 +64,7 @@ func (s *Store) ExportAnalytics() (AnalyticsExport, error) {
 	}
 	if _, statErr := os.Stat(destination); os.IsNotExist(statErr) {
 		temporary := destination + ".partial"
-		if err := parquet.WriteFile(temporary, rows); err != nil {
+		if err := parquet.WriteFile(temporary, rows); err != nil { // #nosec G302 -- parquet library creates the temp file; 0600 chmod follows immediately.
 			return AnalyticsExport{}, err
 		}
 		if err := os.Chmod(temporary, 0o600); err != nil {
@@ -93,13 +93,25 @@ func analyticsRows(state StoreState) []AnalyticsRow {
 		rows = append(rows, AnalyticsRow{RecordType: "observation", RecordID: item.ID, SourceID: item.SourceID, Domain: item.Domain, TimestampUS: item.ObservedAt.UnixMicro(), Quarantined: item.Quarantined})
 	}
 	for _, item := range state.Events {
-		rows = append(rows, AnalyticsRow{RecordType: "event", RecordID: item.ID, SourceID: item.SourceID, Domain: item.Domain, TimestampUS: item.ObservedAt.UnixMicro(), Confidence: int32(item.Confidence)})
+		rows = append(rows, AnalyticsRow{RecordType: "event", RecordID: item.ID, SourceID: item.SourceID, Domain: item.Domain, TimestampUS: item.ObservedAt.UnixMicro(), Confidence: clampConfidenceToInt32(item.Confidence)})
 	}
 	for _, item := range state.Claims {
-		rows = append(rows, AnalyticsRow{RecordType: "claim", RecordID: item.ID, CaseID: item.CaseID, SourceID: item.AssertingSourceID, TimestampUS: item.CreatedAt.UnixMicro(), Confidence: int32(item.Confidence)})
+		rows = append(rows, AnalyticsRow{RecordType: "claim", RecordID: item.ID, CaseID: item.CaseID, SourceID: item.AssertingSourceID, TimestampUS: item.CreatedAt.UnixMicro(), Confidence: clampConfidenceToInt32(item.Confidence)})
 	}
 	for _, item := range state.Evidence {
 		rows = append(rows, AnalyticsRow{RecordType: "evidence", RecordID: item.ID, CaseID: item.CaseID, SourceID: item.SourceID, TimestampUS: item.CollectedAt.UnixMicro()})
 	}
 	return rows
+}
+
+// clampConfidenceToInt32 bounds the JSON-facing confidence value before the int32 conversion;
+// the store type is an int and gosec correctly flags an unchecked narrowing (G115).
+func clampConfidenceToInt32(value int) int32 {
+	if value < 0 {
+		return 0
+	}
+	if value > 100 {
+		return 100
+	}
+	return int32(value)
 }

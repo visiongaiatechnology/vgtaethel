@@ -3,6 +3,7 @@
 // Purpose: Virtual Desktop Environments, Desktop Switcher, Ambient Lighting, and Fullscreen
 
 import { state } from '../state.js';
+import { t } from '../i18n.js';
 import { contextBus } from './context_bus.js';
 import { getAppDefinition } from './app_registry.js';
 
@@ -15,12 +16,24 @@ export const DESKTOPS = [
     { id: 'INCIDENT', label: 'INCIDENT', icon: '🚨', desc: 'Sicherheit, Risiken & Audit' }
 ];
 
+const DESKTOP_DEFAULT_APPS = Object.freeze({
+    PERSONAL: ['dashboard', 'mail'],
+    WORK: ['writer', 'planner'],
+    RESEARCH: ['research', 'browser'],
+    TRAVEL: ['travel', 'weather'],
+    PROJECT: ['terminal', 'runs'],
+    INCIDENT: ['research', 'runs'],
+});
+
 let activeVirtualDesktop = 'PERSONAL';
+let desktopCallbacks = { onOpenApp: null, onWindowsChanged: null };
 
 /**
  * Setup virtual desktop topbar switcher and ambient lighting
  */
-export function setupDesktopEnvironment() {
+export function setupDesktopEnvironment(callbacks = {}) {
+    if (typeof callbacks?.onOpenApp === 'function') desktopCallbacks.onOpenApp = callbacks.onOpenApp;
+    if (typeof callbacks?.onWindowsChanged === 'function') desktopCallbacks.onWindowsChanged = callbacks.onWindowsChanged;
     const topbar = document.querySelector('.sphere-topbar');
     if (!topbar || topbar.dataset.vgtDesktopReady === 'true') return;
     topbar.dataset.vgtDesktopReady = 'true';
@@ -76,12 +89,12 @@ export function setupDesktopEnvironment() {
                 btnVoiceToggle.style.borderColor = 'var(--vgt-green)';
                 btnVoiceToggle.style.color = 'var(--vgt-green)';
                 btnVoiceToggle.style.background = 'rgba(57,255,20,0.1)';
-                btnVoiceToggle.innerHTML = `<span style="color:var(--vgt-green);">●</span> SPRACHE: AKTIV`;
+                btnVoiceToggle.innerHTML = `<span style="color:var(--vgt-green);">●</span> <span data-i18n="sphere.voiceOn">${t('sphere.voiceOn')}</span>`;
             } else {
                 btnVoiceToggle.style.borderColor = 'rgba(255,255,255,0.2)';
                 btnVoiceToggle.style.color = 'var(--vgt-text-dim)';
                 btnVoiceToggle.style.background = 'none';
-                btnVoiceToggle.innerHTML = `<span style="color:var(--vgt-red);">○</span> SPRACHE: STUMM`;
+                btnVoiceToggle.innerHTML = `<span style="color:var(--vgt-red);">○</span> <span data-i18n="sphere.voiceOff">${t('sphere.voiceOff')}</span>`;
             }
         };
         updateVoiceBtn();
@@ -164,20 +177,39 @@ export function switchVirtualDesktop(desktopID) {
         }
     });
 
-    // Filter open windows based on desktop affinity
-    document.querySelectorAll('.sphere-window').forEach(win => {
+    const presets = DESKTOP_DEFAULT_APPS[desktopID] || [];
+    let visibleCount = 0;
+
+    // Filter open windows strictly by desktop affinity and preset ownership.
+    document.querySelectorAll('.sphere-app-window').forEach(win => {
         const appID = win.dataset.appId || win.id.replace('sphere-window-', '');
         const def = getAppDefinition(appID);
-        
-        // Show if app belongs to this desktop or was opened manually
-        if (def && def.desktop) {
-            if (def.desktop === desktopID) {
-                win.classList.remove('hidden-vdesktop');
-            } else if (win.classList.contains('hidden-vdesktop')) {
-                // Keep hidden
+        const belongsHere = (def && def.desktop === desktopID) || presets.includes(appID);
+        if (belongsHere) {
+            win.classList.remove('hidden-vdesktop');
+            if (!win.classList.contains('hidden') && !win.classList.contains('minimized')) {
+                visibleCount += 1;
             }
+        } else {
+            win.classList.add('hidden-vdesktop');
         }
     });
+
+    // If the selected virtual desktop currently has no open window visible, open its primary workspace app(s).
+    if (visibleCount === 0 && typeof desktopCallbacks.onOpenApp === 'function') {
+        const primary = presets[0];
+        if (primary) desktopCallbacks.onOpenApp(primary);
+    }
+
+    if (typeof desktopCallbacks.onWindowsChanged === 'function') {
+        desktopCallbacks.onWindowsChanged();
+    }
+
+    const subtitle = document.querySelector('.sphere-brand small');
+    const desktopMeta = DESKTOPS.find(d => d.id === desktopID);
+    if (subtitle && desktopMeta) {
+        subtitle.textContent = `${desktopMeta.label} · ${desktopMeta.desc.toUpperCase()}`;
+    }
 
     contextBus.updateContext({ activeDesktop: desktopID });
 

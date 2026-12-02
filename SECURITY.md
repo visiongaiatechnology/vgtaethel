@@ -2,7 +2,7 @@
 
 ## Supported version
 
-Security fixes are developed for AETHEL Beta V4 (`1.0.0-beta.4`). Older alpha and beta
+Security fixes are developed for **VGT AETHEL V5 (`5.0.0-beta.1`)**. Older alpha and V4 beta
 builds are unsupported.
 
 ## Reporting a vulnerability

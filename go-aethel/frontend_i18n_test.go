@@ -16,7 +16,7 @@ var localizedUIRuntime []byte
 
 func TestFrontendLanguageContractCoversRequiredLocales(t *testing.T) {
 	runtime := string(i18nRuntime)
-	for _, locale := range []string{"de", "en", "ru", "es"} {
+	for _, locale := range []string{"de", "en", "ru", "es", "fr"} {
 		if !strings.Contains(runtime, locale+": Object.freeze({") {
 			t.Fatalf("required UI locale %q missing", locale)
 		}

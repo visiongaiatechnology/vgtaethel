@@ -20,9 +20,18 @@ import (
 )
 
 var (
-	codeWorkspaceMu   sync.RWMutex
-	codeWorkspaceRoot string
+	codeWorkspaceMu      sync.RWMutex
+	codeWorkspaceRoot    string
+	codeProjectMountFn   func(string) error
+	codeProjectUnmountFn func(string)
 )
+
+func InitCodeProjectHooks(mountFn func(string) error, unmountFn func(string)) {
+	codeWorkspaceMu.Lock()
+	codeProjectMountFn = mountFn
+	codeProjectUnmountFn = unmountFn
+	codeWorkspaceMu.Unlock()
+}
 
 var errNoCodeWorkspace = errors.New("no code workspace selected")
 
@@ -82,6 +91,70 @@ func currentCodeWorkspaceRoot() (string, error) {
 
 func CurrentCodeWorkspaceRoot() (string, error) {
 	return currentCodeWorkspaceRoot()
+}
+
+func HandleCodeWorkspaceProject(w http.ResponseWriter, r *http.Request) {
+	setCodeJSONHeaders(w)
+	switch r.Method {
+	case http.MethodGet:
+		root, err := currentCodeWorkspaceRoot()
+		if err != nil {
+			writeCodeJSON(w, http.StatusOK, map[string]interface{}{"active": false})
+			return
+		}
+		writeCodeJSON(w, http.StatusOK, map[string]interface{}{
+			"active": true,
+			"name":   filepath.Base(root),
+			"path":   root,
+		})
+	case http.MethodPost:
+		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		var req struct {
+			Path string `json:"path"`
+		}
+		if err := dec.Decode(&req); err != nil || strings.TrimSpace(req.Path) == "" {
+			codeError(w, http.StatusBadRequest, "invalid_request", "Valid workspace path is required.")
+			return
+		}
+		codeWorkspaceMu.RLock()
+		mountFn := codeProjectMountFn
+		unmountFn := codeProjectUnmountFn
+		prevRoot := codeWorkspaceRoot
+		codeWorkspaceMu.RUnlock()
+		if mountFn != nil {
+			if err := mountFn(strings.TrimSpace(req.Path)); err != nil {
+				codeError(w, http.StatusForbidden, "mount_rejected", "Workspace path rejected by security boundary.")
+				return
+			}
+		}
+		if err := SetCodeWorkspaceRoot(req.Path); err != nil {
+			codeError(w, http.StatusBadRequest, "invalid_project", err.Error())
+			return
+		}
+		root, _ := currentCodeWorkspaceRoot()
+		if unmountFn != nil && prevRoot != "" && !strings.EqualFold(prevRoot, root) {
+			unmountFn(prevRoot)
+		}
+		writeCodeJSON(w, http.StatusOK, map[string]string{
+			"status": "success",
+			"name":   filepath.Base(root),
+			"path":   root,
+		})
+	case http.MethodDelete:
+		codeWorkspaceMu.RLock()
+		prevRoot := codeWorkspaceRoot
+		unmountFn := codeProjectUnmountFn
+		codeWorkspaceMu.RUnlock()
+		ClearCodeWorkspaceRoot()
+		if unmountFn != nil && prevRoot != "" {
+			unmountFn(prevRoot)
+		}
+		writeCodeJSON(w, http.StatusOK, map[string]interface{}{"active": false})
+	default:
+		codeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Only GET, POST and DELETE are supported.")
+	}
 }
 
 func HandleCodeWorkspaceTree(w http.ResponseWriter, r *http.Request) {
@@ -243,6 +316,7 @@ func resolveCodeWorkspacePath(input string, allowMissing bool) (string, string, 
 		return "", "", "", errors.New("workspace authorization expired")
 	}
 	if !allowMissing {
+		// #nosec G703 -- target was canonicalised and jailed via security.IsPathInside + ValidatePathForAccess above.
 		if _, err := os.Stat(target); err != nil {
 			return "", "", "", err
 		}

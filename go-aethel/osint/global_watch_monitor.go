@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go-aethel/intelligence"
+	"go-aethel/security"
 )
 
 type GlobalWatchSchedule struct {
@@ -116,7 +117,7 @@ func (m *GlobalWatchMonitor) startLocked() {
 	m.cancel = make(chan struct{})
 	m.running = true
 	stop := m.cancel
-	go func() {
+	go security.ProtectBackgroundWorker("global_watch.monitor", func() {
 		for {
 			m.mu.Lock()
 			interval := time.Duration(m.config.IntervalMinutes) * time.Minute
@@ -124,13 +125,15 @@ func (m *GlobalWatchMonitor) startLocked() {
 			timer := time.NewTimer(interval)
 			select {
 			case <-timer.C:
-				_, _ = m.GenerateReport()
+				security.ProtectBackgroundTask("global_watch.generate_report", func() {
+					_, _ = m.GenerateReport()
+				})
 			case <-stop:
 				timer.Stop()
 				return
 			}
 		}
-	}()
+	})
 }
 func (m *GlobalWatchMonitor) Start() {
 	m.mu.Lock()

@@ -220,20 +220,20 @@ func (s *OperationsService) Start() {
 	}
 	s.started = true
 	s.mu.Unlock()
-	go func() {
+	go security.ProtectBackgroundWorker("personal.operations_loop", func() {
 		defer close(s.done)
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
-		s.evaluate(time.Now())
+		security.ProtectBackgroundTask("personal.operations_evaluate", func() { s.evaluate(time.Now()) })
 		for {
 			select {
 			case <-ticker.C:
-				s.evaluate(time.Now())
+				security.ProtectBackgroundTask("personal.operations_evaluate", func() { s.evaluate(time.Now()) })
 			case <-s.stop:
 				return
 			}
 		}
-	}()
+	})
 }
 
 func (s *OperationsService) Stop() {

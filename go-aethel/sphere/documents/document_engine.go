@@ -8,11 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go-aethel/sphere"
 	"math"
 	"strings"
 	"time"
-
-	"go-aethel/sphere"
 )
 
 type Engine struct {
@@ -61,7 +60,7 @@ func (e *Engine) CreateDocument(title string, contentHTML string, author string)
 		LastModified: now,
 		Versions: []sphere.DocumentVersion{
 			{
-				VersionID:   fmt.Sprintf("V1-%d", now.Unix()),
+				VersionID:   sphere.GenerateID("VER"),
 				Timestamp:   now,
 				Summary:     "Initialversion erstellt",
 				ContentHTML: contentHTML,
@@ -77,13 +76,40 @@ func (e *Engine) CreateDocument(title string, contentHTML string, author string)
 	return doc, nil
 }
 
+// storeReady reports whether this engine can reach the object store.
+//
+// NewEngine accepts a nil store, so an engine can exist that panics on first use — a nil
+// pointer dereference deep inside Put rather than a refusal at the call site. SPH-012 asks for
+// fail-closed initialisation instead of panic paths, and a refusal here is something a caller
+// can actually handle: the handler turns it into an unavailable response instead of the
+// process going down.
+func (e *Engine) storeReady() error {
+	if e == nil {
+		return errors.New("documents: engine is not initialised")
+	}
+	if e.store == nil {
+		return errors.New("documents: object store is not initialised")
+	}
+	return nil
+}
+
 // SaveDocument persists a DocumentObject as a Universal SphereObject.
 func (e *Engine) SaveDocument(doc *sphere.DocumentObject) error {
+	if err := e.storeReady(); err != nil {
+		return err
+	}
 	if doc == nil || doc.ID == "" {
 		return errors.New("invalid document")
 	}
 	doc.LastModified = time.Now().UTC()
 	doc.WordCount, doc.CharCount, doc.ReadTimeMin = CalculateMetrics(doc.ContentHTML)
+
+	// The outline comes from the typed tree, not from a regular expression over the markup.
+	// A body that cannot be parsed leaves the outline empty rather than failing the save: an
+	// unreadable outline is a smaller loss than a document the operator cannot store.
+	if tree, parseErr := ParseDocument(doc.ContentHTML); parseErr == nil {
+		doc.Outline = BuildOutline(tree)
+	}
 
 	data, err := json.Marshal(doc)
 	if err != nil {
@@ -106,6 +132,9 @@ func (e *Engine) SaveDocument(doc *sphere.DocumentObject) error {
 
 // GetDocument loads a DocumentObject by ID.
 func (e *Engine) GetDocument(id string) (*sphere.DocumentObject, error) {
+	if err := e.storeReady(); err != nil {
+		return nil, err
+	}
 	obj, exists := e.store.Get(id)
 	if !exists || obj.Type != sphere.TypeDocument {
 		return nil, fmt.Errorf("document %s not found", id)
@@ -117,8 +146,62 @@ func (e *Engine) GetDocument(id string) (*sphere.DocumentObject, error) {
 	return &doc, nil
 }
 
+// DeleteDocument withdraws a document and keeps it.
+//
+// SPH-067 asks for "Löschen/Wiederherstellen" and the engine had neither. It removed nothing
+// and there was no way to remove anything, so a document the operator no longer wanted stayed
+// in the list forever.
+//
+// This is a tombstone, not an erasure: the object is marked and disappears from Get and List,
+// RestoreDocument brings it back, and the content survives in the object store meanwhile. A
+// document holds work that may represent weeks; a delete that cannot be undone is the wrong
+// default for it.
+func (e *Engine) DeleteDocument(id string) error {
+	if strings.TrimSpace(id) == "" {
+		return errors.New("document ID is required")
+	}
+	if _, err := e.GetDocument(id); err != nil {
+		return err
+	}
+	removed, err := e.store.Delete(id)
+	if err != nil {
+		return fmt.Errorf("document %s could not be deleted: %w", id, err)
+	}
+	if !removed {
+		return fmt.Errorf("document %s could not be deleted", id)
+	}
+	return nil
+}
+
+// RestoreDocument clears a document's tombstone. It is the undo for DeleteDocument.
+func (e *Engine) RestoreDocument(id string) error {
+	if strings.TrimSpace(id) == "" {
+		return errors.New("document ID is required")
+	}
+	// GetDocument reports a deleted document as absent, so this uses the store directly to
+	// tell "deleted" apart from "never existed".
+	obj, exists := e.store.GetIncludingDeleted(id)
+	if !exists || obj.Type != sphere.TypeDocument {
+		return fmt.Errorf("document %s not found", id)
+	}
+	if obj.DeletedAt == nil {
+		return fmt.Errorf("document %s is not deleted", id)
+	}
+	restored, err := e.store.Restore(id)
+	if err != nil {
+		return fmt.Errorf("document %s could not be restored: %w", id, err)
+	}
+	if !restored {
+		return fmt.Errorf("document %s could not be restored", id)
+	}
+	return nil
+}
+
 // ListDocuments lists all DocumentObjects.
 func (e *Engine) ListDocuments() ([]*sphere.DocumentObject, error) {
+	if err := e.storeReady(); err != nil {
+		return nil, err
+	}
 	objects := e.store.List(sphere.TypeDocument, "", "")
 	docs := make([]*sphere.DocumentObject, 0, len(objects))
 	for _, obj := range objects {
@@ -128,91 +211,4 @@ func (e *Engine) ListDocuments() ([]*sphere.DocumentObject, error) {
 		}
 	}
 	return docs, nil
-}
-
-// ProposeChange creates a TrackChangeProposal without overwriting the document.
-func (e *Engine) ProposeChange(docID string, explanation string, originalSnippet string, proposedSnippet string, proposedBy string) (*sphere.TrackChangeProposal, error) {
-	doc, err := e.GetDocument(docID)
-	if err != nil {
-		return nil, err
-	}
-	if proposedBy == "" {
-		proposedBy = "AETHEL // AI Core"
-	}
-	diff := sphere.TrackChangeProposal{
-		DiffID:       fmt.Sprintf("DIFF-%d", time.Now().UnixNano()%1000000),
-		ProposedBy:   proposedBy,
-		Timestamp:    time.Now().UTC(),
-		Explanation:  explanation,
-		OriginalText: originalSnippet,
-		ProposedText: proposedSnippet,
-		Status:       "pending",
-	}
-
-	doc.PendingDiffs = append(doc.PendingDiffs, diff)
-	if err := e.SaveDocument(doc); err != nil {
-		return nil, err
-	}
-	return &diff, nil
-}
-
-// ApplyChange accepts or rejects a pending TrackChangeProposal.
-func (e *Engine) ApplyChange(docID string, diffID string, accept bool) error {
-	doc, err := e.GetDocument(docID)
-	if err != nil {
-		return err
-	}
-
-	foundIdx := -1
-	for i, d := range doc.PendingDiffs {
-		if d.DiffID == diffID {
-			foundIdx = i
-			break
-		}
-	}
-	if foundIdx < 0 {
-		return fmt.Errorf("diff %s not found in document %s", diffID, docID)
-	}
-
-	targetDiff := doc.PendingDiffs[foundIdx]
-	if accept {
-		// Snapshot current version first
-		now := time.Now().UTC()
-		doc.Versions = append(doc.Versions, sphere.DocumentVersion{
-			VersionID:   fmt.Sprintf("V%d-%d", len(doc.Versions)+1, now.Unix()),
-			Timestamp:   now,
-			Summary:     fmt.Sprintf("Änderung akzeptiert: %s", targetDiff.Explanation),
-			ContentHTML: doc.ContentHTML,
-			Author:      "OPERATOR",
-		})
-
-		// Apply textual replacement
-		if targetDiff.OriginalText != "" && strings.Contains(doc.ContentHTML, targetDiff.OriginalText) {
-			doc.ContentHTML = strings.Replace(doc.ContentHTML, targetDiff.OriginalText, targetDiff.ProposedText, 1)
-		} else {
-			// Append or wrap if snippet not found directly
-			doc.ContentHTML = doc.ContentHTML + "\n" + targetDiff.ProposedText
-		}
-	}
-
-	// Remove applied diff from pending list
-	doc.PendingDiffs = append(doc.PendingDiffs[:foundIdx], doc.PendingDiffs[foundIdx+1:]...)
-	return e.SaveDocument(doc)
-}
-
-// CreateSnapshot manually creates a named restore point for a document.
-func (e *Engine) CreateSnapshot(docID string, summary string) error {
-	doc, err := e.GetDocument(docID)
-	if err != nil {
-		return err
-	}
-	now := time.Now().UTC()
-	doc.Versions = append(doc.Versions, sphere.DocumentVersion{
-		VersionID:   fmt.Sprintf("SNAP-%d", now.Unix()),
-		Timestamp:   now,
-		Summary:     summary,
-		ContentHTML: doc.ContentHTML,
-		Author:      doc.Author,
-	})
-	return e.SaveDocument(doc)
 }

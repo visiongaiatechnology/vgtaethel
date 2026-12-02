@@ -2,6 +2,7 @@
 import { state } from './state.js';
 import * as api from './api.js';
 import { requestRunApproval } from './approval_dialog.js';
+import { fetchArtifacts } from './tasks_artifacts.js';
 
 function statusClass(status) {
     if (status === 'running') return 'status-running';
@@ -126,6 +127,34 @@ function buildRunCard(run) {
 
     const steps = document.createElement('div');
     steps.className = 'run-center-steps';
+
+    // Delegation is a durable parent/child relation. An operator reviewing a run
+    // must be able to see that part of the work ran as a sub-agent with narrower
+    // authority, and where that sub-run's own report lives.
+    const delegatedChildren = Array.isArray(run.delegated_run_ids) ? run.delegated_run_ids : [];
+    const delegation = document.createElement('section');
+    delegation.className = 'run-continuity';
+    const delegationHeader = document.createElement('div');
+    delegationHeader.className = 'run-continuity-header';
+    const delegationTitle = document.createElement('strong');
+    delegationTitle.textContent = 'DELEGATION';
+    const delegationState = document.createElement('span');
+    if (run.parent_run_id) {
+        delegationState.textContent = `UNTERAGENT · ELTERNLAUF ${run.parent_run_id} · EBENE ${run.delegation_depth || 1}`;
+    } else if (delegatedChildren.length > 0) {
+        delegationState.textContent = `${delegatedChildren.length} UNTERAUFTRAG/AEUFE · EBENE 0`;
+    } else {
+        delegationState.textContent = 'KEINE · DIESER RUN ARBEITET DIREKT';
+    }
+    delegationHeader.append(delegationTitle, delegationState);
+    delegation.appendChild(delegationHeader);
+    for (const childID of delegatedChildren) {
+        const line = document.createElement('div');
+        line.className = 'run-trace-line';
+        line.textContent = `UNTERLAUF ${childID}`;
+        delegation.appendChild(line);
+    }
+
     for (const step of run.steps || []) {
         const row = document.createElement('div');
         row.className = `run-step run-step-${step.status || 'pending'}`;
@@ -172,7 +201,7 @@ function buildRunCard(run) {
         actions.append(waiting, makeApprovalButton(run.id), makeButton('PAUSE', 'pause', run.id), makeButton('ABBRECHEN', 'cancel', run.id));
     }
 
-    card.append(header, metrics, continuity, steps, trace, actions);
+    card.append(header, metrics, continuity, delegation, steps, trace, actions);
     return card;
 }
 
@@ -200,85 +229,7 @@ export async function fetchTasksQueue() {
     }
     await fetchArtifacts();
 }
-
-export async function fetchArtifacts() {
-    const container = document.getElementById('artifacts-list-container');
-    if (!container) return;
-    try {
-        const payload = await api.getArtifacts();
-        const artifacts = Array.isArray(payload.artifacts) ? payload.artifacts : [];
-        container.replaceChildren();
-        if (artifacts.length === 0) {
-            const empty = document.createElement('div');
-            empty.className = 'run-center-empty';
-            empty.textContent = 'Keine Datei-Snapshots (Artefakte) vorhanden.';
-            container.appendChild(empty);
-            return;
-        }
-        for (const art of artifacts) {
-            const card = document.createElement('div');
-            card.className = 'artifact-card';
-
-            const info = document.createElement('div');
-            info.className = 'artifact-info';
-            
-            const fileTitle = document.createElement('strong');
-            fileTitle.textContent = art.path.split(/[/\\]/).pop() || art.path;
-            fileTitle.className = 'artifact-title';
-            
-            const filePath = document.createElement('span');
-            filePath.textContent = art.path;
-            filePath.className = 'artifact-path';
-            
-            const meta = document.createElement('span');
-            meta.className = 'artifact-meta';
-            const dateStr = art.created_at ? new Date(art.created_at).toLocaleString() : '—';
-            meta.textContent = `${art.size_bytes} Bytes · ${dateStr} · ID: ${art.id}`;
-
-            info.append(fileTitle, filePath, meta);
-
-            const btnRestore = document.createElement('button');
-            btnRestore.type = 'button';
-            btnRestore.className = 'cyber-button font-mono artifact-restore-button';
-            btnRestore.textContent = 'UNDO';
-            btnRestore.addEventListener('click', async () => {
-                btnRestore.disabled = true;
-                const confirm = window.confirm(`Datei '${fileTitle.textContent}' wirklich auf den Snapshot vom ${dateStr} zurücksetzen?`);
-                if (!confirm) {
-                    btnRestore.disabled = false;
-                    return;
-                }
-                try {
-                    const res = await fetch(`${state.API_BASE}/v1/tools/execute`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            name: "fs_restore_snapshot",
-                            args: { snapshot_id: art.id }
-                        })
-                    });
-                    if (!res.ok) throw new Error(await res.text());
-                    const resData = await res.json();
-                    if (resData.status === "success") {
-                        window.showAethelToast?.('Datei erfolgreich auf Snapshot zurückgesetzt.', 'success');
-                        await fetchArtifacts();
-                    } else {
-                        throw new Error(resData.error || 'Fehler beim Zurücksetzen.');
-                    }
-                } catch (e) {
-                    window.showAethelToast?.(`Undo fehlgeschlagen: ${e.message}`, 'error');
-                } finally {
-                    btnRestore.disabled = false;
-                }
-            });
-
-            card.append(info, btnRestore);
-            container.appendChild(card);
-        }
-    } catch (e) {
-        console.error('Failed to fetch artifacts', e);
-    }
-}
+export { fetchArtifacts };
 
 export async function addTaskItem() {
     const titleInput = document.getElementById('task-add-text');
@@ -318,6 +269,173 @@ export async function addTaskItem() {
     }
 }
 
+// ────────────────────────────────────────────────────────────────────
+// SCHEDULED BACKGROUND TASKS
+//
+// The kernel task engine, its HTTP endpoint and the agent tools were all in
+// place, but nothing in the interface ever called them: unattended work could
+// only be created through the chat. This panel is the operator surface for the
+// same engine, with the same read-only capability boundary.
+// ────────────────────────────────────────────────────────────────────
+
+// AUTONOMOUS_CAPABILITY_CHOICES mirrors the closed set the run engine accepts
+// for an unattended task. Declaring anything outside it is rejected server-side,
+// so the UI never offers it.
+const AUTONOMOUS_CAPABILITY_CHOICES = [
+    'intelligence.read',
+    'intelligence.manage_sources',
+    'weather.read',
+    'market.read',
+    'browser.open_url'
+];
+
+function buildScheduledTaskCard(task) {
+    const card = document.createElement('article');
+    card.className = 'glass-card run-center-card';
+
+    const header = document.createElement('div');
+    header.className = 'run-center-header';
+    const identity = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = task.text || task.objective || 'Unbenannter Auftrag';
+    const meta = document.createElement('div');
+    meta.className = 'run-center-meta';
+    meta.textContent = `${task.id} · ${task.schedule_type || 'once'}${task.scheduled_time ? ' · ' + task.scheduled_time : ''}${task.interval_seconds ? ' · alle ' + task.interval_seconds + 's' : ''}${task.cron_expression ? ' · ' + task.cron_expression : ''} · ${task.model_id || 'Modell automatisch'}`;
+    identity.append(title, meta);
+    const badge = document.createElement('span');
+    badge.className = `tool-status-badge ${statusClass(task.status)}`;
+    badge.textContent = String(task.status || 'unknown').toUpperCase();
+    header.append(identity, badge);
+
+    const metrics = document.createElement('div');
+    metrics.className = 'run-center-metrics';
+    const capabilityList = Array.isArray(task.required_capabilities) && task.required_capabilities.length
+        ? task.required_capabilities.join(', ')
+        : 'keine deklariert';
+    const metricValues = [
+        ['NAECHSTER LAUF', task.next_run_at ? new Date(task.next_run_at).toLocaleString() : '—'],
+        ['LAEUFE', String(task.run_count || 0)],
+        ['FAEHIGKEITEN', capabilityList],
+        ['LETZTER LAUF', task.last_run_at && task.last_run_at !== 'never' ? new Date(task.last_run_at).toLocaleString() : 'nie']
+    ];
+    for (const [label, value] of metricValues) {
+        const metric = document.createElement('div');
+        const metricLabel = document.createElement('span');
+        metricLabel.textContent = label;
+        const metricValue = document.createElement('strong');
+        metricValue.textContent = value;
+        metric.append(metricLabel, metricValue);
+        metrics.appendChild(metric);
+    }
+
+    const report = document.createElement('p');
+    report.className = 'run-continuity-reflection';
+    report.textContent = `LETZTER BERICHT · ${task.last_report || 'noch kein Lauf'}`;
+
+    const actions = document.createElement('div');
+    actions.className = 'run-center-actions';
+    actions.append(
+        makeScheduledActionButton('JETZT AUSFUEHREN', () => api.runTaskManual(task.id), task.id),
+        makeScheduledActionButton('PAUSIEREN', () => api.pauseTaskManual(task.id), task.id),
+        makeScheduledActionButton('LOESCHEN', () => api.deleteTask(task.id), task.id)
+    );
+
+    card.append(header, metrics, report, actions);
+    return card;
+}
+
+function makeScheduledActionButton(label, action, taskID) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'cyber-button font-mono run-action-button';
+    button.textContent = label;
+    button.dataset.taskId = taskID;
+    button.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+            await action();
+            await fetchScheduledTasks();
+        } catch (error) {
+            window.showAethelToast?.(`Auftragsaktion fehlgeschlagen: ${error.message}`, 'error');
+        } finally {
+            button.disabled = false;
+        }
+    });
+    return button;
+}
+
+export async function fetchScheduledTasks() {
+    const container = document.getElementById('scheduled-task-container');
+    if (!container) return;
+    try {
+        const payload = await api.getTasks();
+        const tasks = Array.isArray(payload) ? payload : (Array.isArray(payload?.tasks) ? payload.tasks : []);
+        container.replaceChildren();
+        if (tasks.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'run-center-empty';
+            empty.textContent = 'Keine zeitgesteuerten Hintergrundauftraege vorhanden.';
+            container.appendChild(empty);
+            return;
+        }
+        container.append(...tasks.map(buildScheduledTaskCard));
+    } catch (error) {
+        container.replaceChildren();
+        const failure = document.createElement('div');
+        failure.className = 'run-center-empty';
+        failure.textContent = `Hintergrundauftraege nicht erreichbar: ${error.message}`;
+        container.appendChild(failure);
+    }
+}
+
+export async function addScheduledTask() {
+    const text = document.getElementById('sched-add-text')?.value.trim() || '';
+    const objective = document.getElementById('sched-add-objective')?.value.trim() || text;
+    if (!objective) {
+        window.showAethelToast?.('Ein Hintergrundauftrag benoetigt ein vollstaendiges Ziel.', 'error');
+        return;
+    }
+    const scheduleType = document.getElementById('sched-add-type')?.value || 'once';
+    const declared = (document.getElementById('sched-add-capabilities')?.value || '')
+        .split(',').map(value => value.trim()).filter(Boolean);
+    const rejected = declared.filter(value => !AUTONOMOUS_CAPABILITY_CHOICES.includes(value));
+    if (rejected.length > 0) {
+        window.showAethelToast?.(`Nicht freigegeben fuer unbeaufsichtigte Laeufe: ${rejected.join(', ')}`, 'error');
+        return;
+    }
+    if (declared.length === 0) {
+        window.showAethelToast?.('Mindestens eine lesende Faehigkeit muss deklariert werden.', 'error');
+        return;
+    }
+    const payload = {
+        text: text || objective.slice(0, 120),
+        objective,
+        schedule_type: scheduleType,
+        scheduled_time: scheduleType === 'daily' ? (document.getElementById('sched-add-time')?.value || '07:30') : '',
+        interval_seconds: scheduleType === 'interval' ? Number(document.getElementById('sched-add-interval')?.value || 3600) : 0,
+        cron_expression: scheduleType === 'cron' ? (document.getElementById('sched-add-cron')?.value || '').trim() : '',
+        required_capabilities: declared,
+        model_id: document.getElementById('sched-add-model')?.value.trim() || '',
+        notify_popup: !!document.getElementById('sched-add-notify')?.checked
+    };
+    try {
+        const result = await api.addTask(payload);
+        if (result?.status === 'error' || result?.error) throw new Error(result.error || 'Auftrag wurde abgelehnt.');
+        for (const id of ['sched-add-text', 'sched-add-objective', 'sched-add-cron']) {
+            const field = document.getElementById(id);
+            if (field) field.value = '';
+        }
+        window.showAethelToast?.('Hintergrundauftrag angelegt.', 'success');
+        await fetchScheduledTasks();
+    } catch (error) {
+        window.showAethelToast?.(`Auftrag konnte nicht angelegt werden: ${error.message}`, 'error');
+    }
+}
+
+// ────────────────────────────────────────────────────────────────────
+// ACTIVE RUN SUMMARY (compact head of the Run Center)
+// ────────────────────────────────────────────────────────────────────
+
 export async function fetchKernelTasks() {
     const container = document.getElementById('task-checklist-container');
     if (!container) return;
@@ -350,6 +468,11 @@ export async function fetchKernelTasks() {
 
 export function setupTasksUIEvents() {
     document.getElementById('task-btn-add')?.addEventListener('click', addTaskItem);
+    document.getElementById('sched-btn-add')?.addEventListener('click', addScheduledTask);
+    document.getElementById('sched-list-refresh')?.addEventListener('click', fetchScheduledTasks);
+    // The panel is populated on first paint and then kept current by the same
+    // refresh cadence that drives the run list.
+    void fetchScheduledTasks();
     const view = document.getElementById('view-tasks');
     const expand = document.getElementById('run-list-expand');
     const toggle = force => {

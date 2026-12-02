@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"strings"
 
+	"go-aethel/agent"
 	"go-aethel/intelligence"
 	"go-aethel/security"
 	"go-aethel/skills"
@@ -24,89 +26,6 @@ func (p *ToolExecRequest) skillName() string {
 	return strings.TrimSpace(p.Skill)
 }
 
-func handleToolExecuteLegacy(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	var payload ToolExecRequest
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-		json.NewEncoder(w).Encode(map[string]string{"status": "error", "error": "Invalid request payload"})
-		return
-	}
-
-	skill, exists := state.skills.Get(payload.Name)
-	if !exists {
-		json.NewEncoder(w).Encode(map[string]string{"status": "error", "error": "Tool not found"})
-		return
-	}
-
-	if strings.TrimSpace(payload.Name) == "" || len(payload.Args) == 0 || !json.Valid(payload.Args) {
-		json.NewEncoder(w).Encode(map[string]string{"status": "error", "error": "Invalid tool request"})
-		return
-	}
-
-	argsStr := string(payload.Args)
-	allowed, decision, report := state.policy.Evaluate(payload.Name, argsStr, false)
-
-	if !allowed {
-		if decision == "blocked" {
-			security.LogKernelActivity("SECURITY_BLOCK", payload.Name, "BLOCKED")
-			json.NewEncoder(w).Encode(map[string]interface{}{
-				"status":     "security_blocked",
-				"risk_score": report.RiskScore,
-				"risk_level": report.RiskLevel,
-				"threats":    report.Threats,
-				"capability": report.Capability,
-				"message":    "VGT Firewall: Diese Aktion ist permanent blockiert (FORBIDDEN).",
-			})
-			return
-		} else if decision == "needs_approval" {
-			security.LogKernelActivity("SECURITY_WAIT", payload.Name, "WAITING")
-			json.NewEncoder(w).Encode(map[string]interface{}{
-				"status":     "security_intervention",
-				"risk_score": report.RiskScore,
-				"risk_level": report.RiskLevel,
-				"threats":    report.Threats,
-				"capability": report.Capability,
-				"message":    "VGT Security: Ausführung erfordert Operator-Zustimmung.",
-			})
-			return
-		}
-	}
-
-	security.LogKernelActivity("EXECUTE_TOOL", payload.Name, "SUCCESS")
-
-	result, err := skill.Execute(payload.Args)
-	if err != nil {
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"status": "error",
-			"error":  err.Error(),
-		})
-		return
-	}
-
-	skills.CurrentChecklistMu.RLock()
-	checklistCopy := make([]map[string]interface{}, len(skills.CurrentChecklist))
-	copy(checklistCopy, skills.CurrentChecklist)
-	skills.CurrentChecklistMu.RUnlock()
-
-	currentSessionChangesMu.Lock()
-	changesCopy := make([]FileChange, len(currentSessionChanges))
-	copy(changesCopy, currentSessionChanges)
-	currentSessionChangesMu.Unlock()
-
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"status":       "success",
-		"result":       result,
-		"checklist":    checklistCopy,
-		"file_changes": changesCopy,
-	})
-}
-
 func handleToolExecute(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method != http.MethodPost {
@@ -120,10 +39,30 @@ func handleToolExecute(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"status": "error", "error": "Invalid tool request"})
 		return
 	}
+	// Tool arguments are a JSON object by contract. A bare string, number or array is
+	// valid JSON and would be handed to a skill that expects fields, so it is refused
+	// here, where the reason is known, rather than inside whichever tool happens to
+	// tolerate it.
+	if trimmed := bytes.TrimSpace(payload.Args); len(trimmed) == 0 || trimmed[0] != '{' {
+		json.NewEncoder(w).Encode(map[string]string{"status": "error", "error": "Tool arguments must be a JSON object"})
+		return
+	}
 	toolName := payload.skillName()
 	skill, exists := state.skills.Get(toolName)
 	if !exists {
 		json.NewEncoder(w).Encode(map[string]string{"status": "error", "error": "Tool not found"})
+		return
+	}
+	// Validate the arguments against the skill's declared schema before policy evaluation
+	// and execution. An invalid call must not create an approval request for a tool that
+	// could not have run, and the skill must never see half-valid input.
+	if validationErr := agent.ValidateToolArguments(skill.Parameters(), payload.Args); validationErr != nil {
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"status":      "error",
+			"error":       "invalid tool arguments: " + validationErr.Error(),
+			"fault_class": string(agent.FaultInvalidArguments),
+			"recoverable": true,
+		})
 		return
 	}
 	args := string(payload.Args)
@@ -166,7 +105,9 @@ func handleToolExecute(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(map[string]string{"status": "security_blocked", "message": "Approval is invalid, expired, or already consumed."})
 			return
 		}
-		_, _ = state.audit.Log("operator", toolName, string(report.Capability), report.RiskLevel, "", "override", "One-time argument-bound approval consumed.", args)
+		if logger := auditLogger(); logger != nil {
+			_, _ = logger.Log("operator", toolName, string(report.Capability), report.RiskLevel, "", "override", "One-time argument-bound approval consumed.", args)
+		}
 		security.LogKernelActivity("SECURITY_APPROVED_ONCE", toolName, "SUCCESS")
 	} else {
 		security.LogKernelActivity("EXECUTE_TOOL", toolName, "SUCCESS")

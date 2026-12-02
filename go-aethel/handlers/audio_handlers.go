@@ -30,7 +30,7 @@ func handleAudioSpeech(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Missing text parameter", http.StatusBadRequest)
 		return
 	}
-	if len([]rune(req.Text)) > 2000 || len([]rune(req.Voice)) > 160 {
+	if len([]rune(req.Text)) > 8000 || len([]rune(req.Voice)) > 160 {
 		http.Error(w, "Text exceeds synthesis limit", http.StatusRequestEntityTooLarge)
 		return
 	}

@@ -20,4 +20,3 @@ func readBoundedBody(reader io.Reader, maximumBytes int64) ([]byte, error) {
 	}
 	return data, nil
 }
-

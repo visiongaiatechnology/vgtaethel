@@ -53,14 +53,35 @@ func TestSecurityGuardMapsIntelligenceCapabilities(t *testing.T) {
 	if report := guard.Scan("osint_add_custom_feed", `{"name":"Source","url":"https://example.com/feed"}`); report.Capability != CapIntelSources || report.RiskLevel != RiskModerate {
 		t.Fatalf("feed report = %+v", report)
 	}
-	if report := guard.Scan("global_watch_focus", `{"lat":52.52,"lon":13.405,"zoom":1.2}`); report.Capability != CapIntelWrite || report.RiskLevel != RiskModerate {
-		t.Fatalf("focus report = %+v", report)
-	}
-	if report := guard.Scan("global_watch_toggle_layer", `{"layer":"cities","enable":false}`); report.Capability != CapIntelWrite || report.RiskLevel != RiskModerate {
-		t.Fatalf("layer report = %+v", report)
-	}
 	if report := guard.Scan("global_watch_schedule_briefing", `{"enabled":true,"interval_minutes":60}`); report.Capability != CapIntelWrite || report.RiskLevel != RiskModerate {
 		t.Fatalf("schedule report = %+v", report)
+	}
+}
+
+// TestGlobalWatchPresentationControlsAreViewState pins the distinction that made
+// Global Watch unusable from chat: the map focus, the time window, the report
+// panel and the layer switches only change what the operator sees. Classifying
+// them as intelligence writes made every view change approval-gated and forced
+// the read-only situational profile to hold write authority it must never have.
+func TestGlobalWatchPresentationControlsAreViewState(t *testing.T) {
+	guard := NewSecurityGuard()
+	for name, args := range map[string]string{
+		"global_watch_focus":        `{"lat":52.52,"lon":13.405,"zoom":1.2}`,
+		"global_watch_focus_region": `{"region":"europe"}`,
+		"global_watch_time_window":  `{"hours":24}`,
+		"global_watch_open_report":  `{"markdown":"# Lage"}`,
+		"global_watch_toggle_layer": `{"layer":"cities","enable":false}`,
+	} {
+		report := guard.Scan(name, args)
+		if report.Capability != CapUINavigation {
+			t.Errorf("%s maps to %q, want the navigation capability", name, report.Capability)
+		}
+		if report.RiskLevel != RiskLow && report.RiskLevel != RiskSafe {
+			t.Errorf("%s is view state but classified %s", name, report.RiskLevel)
+		}
+		if !report.IsSafe {
+			t.Errorf("%s is view state but scans as unsafe: %+v", name, report.Threats)
+		}
 	}
 }
 
@@ -134,5 +155,3 @@ func TestValidatePathForAccessActiveWorkspace(t *testing.T) {
 		t.Fatalf("expected write path %q to be inside active workspace %q", writeResolved, canonicalTmp)
 	}
 }
-
-

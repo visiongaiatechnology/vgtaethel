@@ -19,7 +19,38 @@
   .header-bar .branding { min-width:auto; }.header-bar .branding h1,.header-bar .status-sub { display:none; }.hud-item:nth-child(1),.hud-item:nth-child(4) { display:none; }
   .neural-core-hero { padding:18px 12px !important; }.neural-core-hero-inner { grid-template-columns:1fr !important; }.neural-core-bubble-stage { display:none; }.neural-core-hud { grid-template-columns:repeat(2,1fr); }.neural-module { margin-inline:12px !important; }
 }
+@media (max-width: 760px) {
+  /* The <=760px shell (aethel-ui-production.css) turns the sidebar into a fixed
+     drawer. It is then out of grid flow, so the two-column rail (64px) would put
+     .workspace-surface in the 64px column and leave 62px for every view. One column
+     keeps the workspace full-width while the drawer opens above it. */
+  .aethel-workspace-grid { grid-template-columns:minmax(0,1fr) !important; }
+  .workspace-surface { min-width:0 !important; }
+}
 @media (max-height: 800px) {
   .top-system-bar { min-height:54px !important; }.header-bar .brand-mark{width:36px;height:36px}.neural-core-hero{min-height:310px !important;padding-top:20px !important}.neural-core-bubble .voice-sphere{width:145px;height:145px}.neural-core-hero-inner{min-height:270px}.neural-core-greeting{font-size:30px !important}
 }
 @media (prefers-reduced-motion: reduce) { *,*::before,*::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; scroll-behavior:auto !important; transition-duration:.01ms !important; } }
+
+@media (max-width:720px) {
+  /* space-dashboard.css stacks .space-mission-grid at 720px but not the shipped
+     .space-mission-grid-sc variant, which kept two ~157px columns on a 390px phone. */
+  #view-space .space-mission-grid-sc { grid-template-columns:minmax(0,1fr) !important; }
+  #view-space .space-col-right { grid-template-columns:minmax(0,1fr) !important; }
+}
+/* QA-Mobile-Float: style.css has a higher-specificity `#view-global-watch.gw-extended-mode
+   .gw-risk-hud { left: 194px !important; }` at max-width:1050px. On a 390px viewport that
+   pushes the resized panel off-screen. This later stylesheet uses a stronger selector so the
+   float panel anchors to the right edge (leave 8px) after pointer/keyboard resizing. */
+@media (max-width: 760px) {
+  #view-global-watch.gw-extended-mode .gw-risk-hud.gw-panel-sized,
+  #view-global-watch.gw-extended-mode .gw-contact-hud.gw-panel-sized,
+  #view-global-watch.gw-extended-mode .gw-selection-panel.gw-panel-sized {
+    left: auto !important;
+    right: 8px !important;
+    max-width: calc(100% - 16px) !important;
+  }
+  .vgt-sidebar-toggle-btn { display: none !important; }
+}
+body.vgt-sidebar-collapsed .aethel-workspace-grid { grid-template-columns: minmax(0,1fr) !important; gap: 0 !important; }
+body.vgt-sidebar-collapsed .sidebar { display: none !important; }

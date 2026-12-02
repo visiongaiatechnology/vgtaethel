@@ -1,158 +1,455 @@
 // STATUS: DIAMANT VGT SUPREME
-// SHADOW OSINT renders all backend data through textContent/DOM construction.
+// SHADOW OSINT data orchestration and rendering.
+//
+// Data honesty rules encoded here:
+//   - intercepts are unassessed collector output, dossiers are model inference;
+//     the backend authority label of every surface is rendered verbatim,
+//   - every list states its filter, window, authority and evidence resolution,
+//   - an empty result names the reason from meta.data_gaps instead of faking data,
+//   - the conflict globe receives only the filtered, evidence-bound rows through the
+//     existing ShadowCommandGlobe API. The map panel hosts CESIUM // 3D GEOINT; when
+//     Cesium/WebGL2 cannot initialise, ShadowCommandGlobe mounts the shared 2D
+//     fallback in the same #shadow-conflict-globe host and this module does not
+//     interfere with it.
+//   - the LATEST INTERCEPTS stream is fed by the bounded /query/items endpoint, never
+//     by dumping the complete retained buffer.
+//
+// Operator-visible labels built by shadow_panels.js are pinned by the repository
+// static test through this entry module: the header classification is
+// "V5.0 // LOCAL SOVEREIGN" and the destructive action is "ALLES LÖSCHEN".
 
 import { ShadowCommandGlobe } from './shadow_globe.js';
+import { shadowState, controls, SHADOW_API, SHADOW_PAGE_SIZE, el, button, record, request, jsonRequest, downloadResponse, flash } from './shadow_store.js';
+import { buildShadowUI, activateTab, readTacticalFilters, readArchiveFilters, readStreamFilters } from './shadow_panels.js';
+import {
+    shadowRegionQuery, shadowLinkQuery, shadowItemQuery, shadowReportQuery, shadowArchiveSummary,
+    shadowAuthorityLabel, shadowEvidenceLabel, shadowEmptyState, shadowPagerLabel, shadowFilterSummary
+} from './shadow_filters.js';
 
-const API = '/v1/shadow';
 let initialized = false;
-let shadowState = { status: {}, snapshot: {}, reports: [], regions: [], conflictLinks: [] };
 let commandGlobe = null;
 
-function el(tag, className = '', text = '') {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text !== '') node.textContent = String(text);
-    return node;
-}
-
-function button(text, handler, className = 'shadow-button') {
-    const node = el('button', className, text); node.type = 'button'; node.addEventListener('click', handler); return node;
-}
-
-function input(placeholder = '', type = 'text') {
-    const node = el('input', 'shadow-input'); node.type = type; node.placeholder = placeholder; return node;
-}
-
-async function request(path, options = {}) {
-    const controller = new AbortController();
-    const timeoutMs = path === '/analyze' || path === '/daily' ? 180000 : 30000;
-    const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
-    try {
-        const response = await fetch(API + path, { credentials: 'same-origin', ...options, signal: options.signal || controller.signal });
-        if (!response.ok) {
-            let message = `HTTP ${response.status}`;
-            try { message = String((await response.json()).error || message); } catch (_) { /* opaque fallback */ }
-            throw new Error(message);
-        }
-        const type = response.headers.get('content-type') || '';
-        return type.includes('json') ? response.json() : response.text();
-    } finally {
-        window.clearTimeout(timeout);
-    }
-}
-
-function jsonRequest(path, method, body) {
-    return request(path, { method, headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: JSON.stringify(body) });
-}
-
-function flash(message, level = 'info') {
-    const node = document.getElementById('shadow-flash'); if (!node) return; node.textContent = message; node.dataset.level = level;
-}
-
-function panel(id, title, className = '') {
-    const root = el('section', `shadow-panel ${className}`.trim()); root.id = id;
-    const head = el('div', 'shadow-panel-head'); head.append(el('h2', '', title)); root.append(head); return root;
-}
-
-function metric(id, label) {
-    const root = el('div', 'shadow-metric'); const value = el('strong', '', '0'); value.id = `shadow-metric-${id}`; root.append(value, el('span', '', label)); return root;
-}
-
-function record(title, metadata = [], detail = '') {
-    const root = el('article', 'shadow-record'); root.append(el('div', 'shadow-record-title', title));
-    const meta = el('div', 'shadow-record-meta'); metadata.forEach(value => meta.append(el('span', '', value))); root.append(meta);
-    if (detail) root.append(el('div', 'shadow-report-body', detail)); return root;
-}
-
-function buildShadowUI() {
-    const view = document.getElementById('view-shadow'); if (!view) return;
-    const shell = el('div', 'shadow-shell');
-    const header = el('header', 'shadow-header'); const identity = el('div');
-    identity.append(el('div', 'shadow-kicker', 'VGT AETHEL // STRATEGIC COMMAND ENVIRONMENT'), el('h1', '', 'SHADOW // GLOBAL COMMAND'), el('p', '', 'Military · Geopolitics · Energy · Economy · Cyber · Space'));
-    const headerStatus=el('div','shadow-header-status');const live=el('span','shadow-live','LIVE INTELLIGENCE');const classification=el('div','shadow-classification','BETA V4 // LOCAL SOVEREIGN');headerStatus.append(live,classification);header.append(identity,headerStatus);
-    const metrics = el('div', 'shadow-metrics');
-    [['sources','Sources'],['enabled','Enabled'],['pending','Pending Intel'],['processed','Processed'],['reports','Dossiers'],['regions','AI Regions']].forEach(([id,label]) => metrics.append(metric(id,label)));
-
-    const tabs = el('nav', 'shadow-tabs');
-    [['tactical','TACTICAL OVERVIEW'],['intercepts','LATEST INTERCEPTS'],['reports','DOSSIER ARCHIVE'],['sources','SOURCE CONTROL'],['doctrine','SHADOW DOCTRINE']].forEach(([id,label], index) => {
-        const tab = button(label, () => activateTab(id), 'shadow-tab'); tab.dataset.shadowTab = id; if (index === 0) tab.classList.add('active'); tabs.append(tab);
-    });
-
-    const tactical = el('main', 'shadow-grid'); tactical.dataset.shadowWorkspace = 'tactical';
-    const mapPanel = panel('shadow-map-panel', 'ORBITAL CONFLICT COMMAND // AI-EVIDENCE ONLY');
-    const mapWrap = el('div', 'shadow-map-wrap'); const globeHost = el('div', 'shadow-map'); globeHost.id = 'shadow-conflict-globe';
-    const legend = el('div', 'shadow-map-legend'); [['#38c878','STABLE'],['#e6c84c','TENSION'],['#ff7a2f','ESCALATION'],['#ff244d','WAR'],['#b84dff','CYBER']].forEach(([color,label]) => { const item=el('span'); const dot=el('i'); dot.style.backgroundColor=color; item.append(dot,document.createTextNode(label)); legend.append(item); }); mapPanel.append(mapWrap);
-    const telemetry=el('div','shadow-globe-telemetry');telemetry.append(el('span','','CESIUM // 3D GEOINT'),el('span','','DRAG TO ROTATE'),el('span','','WHEEL TO ZOOM'));const selection=el('aside','shadow-globe-selection','SELECT A REGION OR CONFLICT VECTOR');selection.id='shadow-globe-selection';mapWrap.replaceChildren(globeHost,telemetry,selection,legend);
-    const control = panel('shadow-batch-control','INTELLIGENCE REACTOR'); const progressLabel=el('div','shadow-record-meta','WAITING FOR BUFFER');progressLabel.id='shadow-progress-label';const progress=el('div','shadow-progress');const bar=el('span');bar.id='shadow-progress-bar';progress.append(bar);const actions=el('div','shadow-actions');
-    const collect=button('COLLECT NEXT SOURCES',()=>void collectShadow());collect.id='shadow-collect';const analyze=button('ANALYZE 40–60',()=>void analyzeShadow(false));analyze.id='shadow-analyze';const autonomy=button('AUTONOMY: OFF',()=>void toggleShadowAutonomy());autonomy.id='shadow-autonomy';autonomy.setAttribute('aria-pressed','false');const daily=button('GENERATE DAILY MASTER REPORT',()=>void analyzeShadow(true));daily.id='shadow-daily';const clear=button('ALLES LÖSCHEN',()=>void clearShadowData(),'shadow-button shadow-button-danger');clear.id='shadow-clear-data';const analysisState=el('div','shadow-analysis-state','MANUAL CONTROL READY');analysisState.id='shadow-analysis-state';analysisState.setAttribute('role','status');analysisState.setAttribute('aria-live','polite');actions.append(collect,analyze,autonomy,daily,clear);control.append(progressLabel,progress,actions,analysisState);
-    const regionList=panel('shadow-region-list-panel','REGIONAL SECURITY MATRIX');regionList.append(el('div','shadow-list'));regionList.lastChild.id='shadow-region-list';
-    const conflictList=panel('shadow-conflict-list-panel','DIRECTED CONFLICT VECTORS');conflictList.append(el('div','shadow-list'));conflictList.lastChild.id='shadow-conflict-list';
-    const forecasts=panel('shadow-forecast-panel','72H FORECAST MATRIX // EVIDENCE + MARKET PULSE','shadow-span-2');const marketSnapshot=el('div','shadow-market-strip');marketSnapshot.id='shadow-market-snapshot';const forecastList=el('div','shadow-forecast-grid');forecastList.id='shadow-forecast-list';forecasts.append(marketSnapshot,forecastList);
-    const latestDossiers=panel('shadow-latest-dossiers','LATEST DOSSIERS // EXPANDABLE','shadow-span-2');latestDossiers.append(el('div','shadow-dossier-stack'));latestDossiers.lastChild.id='shadow-latest-dossier-list';
-    tactical.append(mapPanel,control,regionList,conflictList,forecasts,latestDossiers);
-
-    const intercepts=el('main','shadow-grid');intercepts.dataset.shadowWorkspace='intercepts';intercepts.classList.add('hidden');const stream=panel('shadow-intel-stream','LATEST INTERCEPTS','shadow-span-2');stream.append(el('div','shadow-list'));stream.lastChild.id='shadow-stream-list';intercepts.append(stream);
-
-    const reports = el('main','shadow-grid');reports.dataset.shadowWorkspace='reports';reports.classList.add('hidden');const archive=panel('shadow-report-list-panel','DOSSIER ARCHIVE');archive.append(el('div','shadow-list'));archive.lastChild.id='shadow-report-list';const viewer=panel('shadow-report-viewer','REPORT READER');viewer.append(el('div','shadow-report-body','Select a dossier.'));viewer.lastChild.id='shadow-report-body';reports.append(archive,viewer);
-
-    const sources = el('main','shadow-grid');sources.dataset.shadowWorkspace='sources';sources.classList.add('hidden');const sourceControl=panel('shadow-source-control','EDITABLE SOURCE REGISTRY','shadow-span-2');const form=el('form','shadow-form-grid');const name=input('Source name');const url=input('https://…','url');const kind=el('select','shadow-select');['rss','telegram','web'].forEach(value=>{const option=el('option','',value.toUpperCase());option.value=value;kind.append(option)});const domain=input('military / cyber / energy');const add=el('button','shadow-button','ADD SOURCE');add.type='submit';form.append(name,url,kind,domain,add);form.addEventListener('submit',event=>{event.preventDefault();void saveNewSource({name,url,kind,domain})});const list=el('div','shadow-list');list.id='shadow-source-list';sourceControl.append(form,list);sources.append(sourceControl);
-
-    const doctrine = el('main','shadow-grid');doctrine.dataset.shadowWorkspace='doctrine';doctrine.classList.add('hidden');const doctrinePanel=panel('shadow-doctrine-panel','SHADOW SYSTEM PROMPT','shadow-span-2');const textarea=el('textarea','shadow-textarea');textarea.id='shadow-system-prompt';const savePrompt=button('SAVE SEALED DOCTRINE',()=>void saveDoctrine());doctrinePanel.append(textarea,el('div','shadow-actions'));doctrinePanel.lastChild.append(savePrompt);doctrine.append(doctrinePanel);
-
-    const flashNode=el('div','shadow-flash','SHADOW mode standby.');flashNode.id='shadow-flash';flashNode.setAttribute('role','status');flashNode.setAttribute('aria-live','polite');
-    shell.append(header,metrics,tabs,tactical,intercepts,reports,sources,doctrine,flashNode);view.replaceChildren(shell);
-}
-
-function activateTab(id) {
-    document.querySelectorAll('[data-shadow-workspace]').forEach(node => node.classList.toggle('hidden', node.dataset.shadowWorkspace !== id));
-    document.querySelectorAll('[data-shadow-tab]').forEach(node => node.classList.toggle('active', node.dataset.shadowTab === id));
-}
+const actions = {
+    refresh: () => void refreshShadowOSINT(),
+    collect: () => void collectShadow(),
+    analyze: daily => void analyzeShadow(daily),
+    selectModel: modelID => void persistShadowModel(modelID),
+    toggleAutonomy: () => void toggleShadowAutonomy(),
+    clearData: () => void clearShadowData(),
+    saveDoctrine: () => void saveDoctrine(),
+    saveNewSource: fields => void saveNewSource(fields),
+    exportLinks: format => void exportLinks(format),
+    exportCurrent: (format, reportID) => void exportCurrent(format, reportID),
+    inspectRow: (kind, row) => void inspectRow(kind, row),
+    openReport: reportID => void openReport(reportID)
+};
 
 export function initShadowOSINT() {
-    if (initialized || !document.getElementById('view-shadow')) return; initialized=true;buildShadowUI();
-    const refreshWhenVisible=()=>{const view=document.getElementById('view-shadow');if(view&&!view.classList.contains('hidden'))void refreshShadowOSINT();window.setTimeout(refreshWhenVisible,document.hidden?30000:5000)};window.setTimeout(refreshWhenVisible,5000);
-    window.addEventListener('aethel:shadow-open-report',event=>openShadowReport(String(event.detail?.reportID||'')));
-    const mapWrap=document.querySelector('#shadow-map-panel .shadow-map-wrap');if(mapWrap){commandGlobe=new ShadowCommandGlobe(mapWrap,renderGlobeSelection);commandGlobe.start()}
+    if (initialized || !document.getElementById('view-shadow')) return; initialized = true; buildShadowUI(actions);
+    const refreshWhenVisible = () => { const view = document.getElementById('view-shadow'); if (view && !view.classList.contains('hidden')) void refreshShadowOSINT(); window.setTimeout(refreshWhenVisible, document.hidden ? 30000 : 8000); };
+    window.setTimeout(refreshWhenVisible, 5000);
+    window.addEventListener('aethel:shadow-open-report', event => void openReport(String(event.detail?.reportID || '')));
+    const mapWrap = document.querySelector('#shadow-map-panel .shadow-map-wrap');
+    if (mapWrap && mapWrap.querySelector('#shadow-conflict-globe')) {
+        try { commandGlobe = new ShadowCommandGlobe(mapWrap, renderGlobeSelection); commandGlobe.start(); }
+        catch (error) { flash(`GLOBE UNAVAILABLE: ${error.message}`, 'error'); }
+    }
 }
 
 export async function refreshShadowOSINT() {
     if (!initialized) initShadowOSINT();
-    try {
-        const [status,snapshot,reports,regions]=await Promise.all([request('/status'),request('/snapshot'),request('/reports'),request('/regions')]);
-        shadowState={status,snapshot,reports:reports.reports||[],regions:regions.regions||[],conflictLinks:regions.conflict_links||[]};renderStatus();renderStream();renderRegions();renderConflictLinks();renderReports();renderForecastMatrix();renderLatestDossiers();renderSources();openShadowReport(sessionStorage.getItem('aethel.shadow.openReport')||'');
-        const prompt=document.getElementById('shadow-system-prompt');if(prompt&&document.activeElement!==prompt)prompt.value=snapshot.system_prompt||'';if(commandGlobe)commandGlobe.setData(shadowState.regions,shadowState.conflictLinks);if(status.last_analysis_error)flash(`LAST ANALYSIS FAILED: ${status.last_analysis_error}`,'error');else if(status.analysis_running)flash(`SHADOW analysis running with ${status.analysis_model_id||'selected core'}…`);else flash('SHADOW command fabric synchronized.','success');
-    } catch(error){flash(`SHADOW unavailable: ${error.message}`,'error')}
+    const filters = readTacticalFilters(); const archive = readArchiveFilters(); const stream = readStreamFilters();
+    const latest = shadowState.reports[0]?.id || '';
+    const requests = {
+        status: request('/status'), cache: request('/query/cache'), sources: request('/sources'), prompt: request('/prompt'),
+        models: fetch('/v1/models').then(res => res.ok ? res.json() : []).then(d => Array.isArray(d) ? d : (Array.isArray(d?.models) ? d.models : [])).catch(() => []),
+        regions: request('/query/regions' + shadowRegionQuery(filters)), links: request('/query/links' + shadowLinkQuery(filters)),
+        reports: request('/query/reports' + shadowReportQuery(archive, SHADOW_PAGE_SIZE, shadowState.archiveOffset)),
+        items: request('/query/items' + shadowItemQuery(stream, SHADOW_PAGE_SIZE, shadowState.streamOffset))
+    };
+    const values = {}; const errors = [];
+    await Promise.all(Object.entries(requests).map(async ([key, promise]) => {
+        try { values[key] = await promise; } catch (error) { errors.push(`${key}: ${error.message}`); values[key] = null; }
+    }));
+    if (values.status) shadowState.status = values.status;
+    if (values.cache) shadowState.cache = values.cache;
+    if (values.sources) shadowState.sources = values.sources.sources || [];
+    if (values.regions) { shadowState.regions = values.regions.regions || []; shadowState.regionMeta = values.regions.meta || null; }
+    if (values.links) { shadowState.conflictLinks = values.links.links || values.links.conflict_links || []; shadowState.linkMeta = values.links.meta || null; }
+    if (values.reports) { shadowState.reports = values.reports.reports || []; shadowState.reportMeta = values.reports.meta || null; }
+    if (values.items) { shadowState.items = values.items.items || []; shadowState.itemMeta = values.items.meta || null; }
+    if (latest && (!shadowState.latestReport || shadowState.latestReport.id !== latest)) {
+        try { shadowState.latestReport = (await request('/report?id=' + encodeURIComponent(latest))).report || null; } catch (error) { errors.push('latest dossier: ' + error.message); }
+    }
+    renderModelPicker(values.models);
+    renderStatus(); renderCache(); renderRegions(); renderConflictLinks(); renderStream(); renderReports(); renderForecastMatrix(); renderLatestDossiers(); renderSources(); renderGlobeSelection(shadowState.selection);
+    const prompt = document.getElementById('shadow-system-prompt');
+    if (prompt && values.prompt && document.activeElement !== prompt) prompt.value = values.prompt.system_prompt || '';
+    if (commandGlobe) commandGlobe.setData(shadowState.regions, shadowState.conflictLinks);
+    if (errors.length) flash(`PARTIAL SHADOW SYNC // ${errors.join(' // ')}`, 'error');
+    else if (shadowState.status.last_analysis_error) flash(`LAST ANALYSIS FAILED: ${shadowState.status.last_analysis_error}`, 'error');
+    else if (shadowState.status.analysis_running) flash(`SHADOW analysis running with ${shadowState.status.analysis_model_id || 'selected core'}…`);
+    else flash('SHADOW command fabric synchronized.', 'success');
 }
 
-function openShadowReport(reportID){if(!reportID)return;const report=shadowState.reports.find(item=>item.id===reportID);if(!report)return;activateTab('reports');const reader=document.getElementById('shadow-report-body');if(reader)reader.textContent=reportText(report);sessionStorage.removeItem('aethel.shadow.openReport')}
+function selectedShadowModelID() {
+    const picker = document.getElementById('shadow-model-select');
+    if (picker && picker.value) return picker.value;
+    if (shadowState.status?.preferred_model_id) return shadowState.status.preferred_model_id;
+    if (shadowState.status?.autonomy_model_id) return shadowState.status.autonomy_model_id;
+    try { const saved = localStorage.getItem('aethel.shadow.model'); if (saved) return saved; } catch (_) {}
+    return document.getElementById('model-dropdown')?.value || '';
+}
 
-function renderStatus(){const s=shadowState.status;const values={sources:s.sources||0,enabled:s.enabled_sources||0,pending:s.pending_items||0,processed:s.processed_items||0,reports:s.reports||0,regions:shadowState.regions.length};Object.entries(values).forEach(([id,value])=>{const node=document.getElementById(`shadow-metric-${id}`);if(node)node.textContent=String(value)});const pct=Math.min(100,((s.pending_items||0)/(s.batch_min||40))*100);const bar=document.getElementById('shadow-progress-bar');if(bar)bar.style.width=`${pct}%`;const label=document.getElementById('shadow-progress-label');const windowLabel=`${s.intake_window_hours||24}H WINDOW // ${s.context_dossiers||0} CONTEXT DOSSIERS`;if(label)label.textContent=s.analysis_running?`AI ANALYSIS RUNNING // ${s.analysis_model_id||'SELECTED CORE'} // ${windowLabel}`:(s.pending_items||0)>=40?`${Math.min(s.pending_items,60)} ITEMS // ANALYSIS READY // ${windowLabel}`:`${s.pending_items||0} / ${s.batch_min||40} ITEMS // ACCUMULATING // ${windowLabel}`;const analyze=document.getElementById('shadow-analyze');if(analyze){analyze.disabled=(s.pending_items||0)<40||s.analysis_running;analyze.title=s.analysis_running?'An analysis is already running.':(s.pending_items||0)<40?`At least ${s.batch_min||40} pending items from the last ${s.intake_window_hours||24} hours are required.`:'Start one evidence-bound batch.'}const autonomy=document.getElementById('shadow-autonomy');if(autonomy){autonomy.textContent=`AUTONOMY: ${s.autonomy_enabled?'ON':'OFF'}`;autonomy.classList.toggle('active',Boolean(s.autonomy_enabled));autonomy.setAttribute('aria-pressed',String(Boolean(s.autonomy_enabled)))}const clear=document.getElementById('shadow-clear-data');if(clear){clear.disabled=Boolean(s.analysis_running||s.collection_running);clear.title=clear.disabled?'Wait until the active SHADOW operation has finished.':'Deletes intercepts, dossiers and assessments; preserves sources, doctrine and API keys.'}const state=document.getElementById('shadow-analysis-state');if(state){state.dataset.level=s.last_analysis_error?'error':s.analysis_running?'running':'ready';state.textContent=s.last_analysis_error?`LAST RUN FAILED // ${s.last_analysis_error}`:s.analysis_running?`${s.autonomy_enabled?'AUTONOMOUS':'MANUAL'} DOSSIER GENERATION IN PROGRESS${s.analysis_started_at?` // SINCE ${new Date(s.analysis_started_at).toLocaleTimeString()}`:''}`:s.last_analysis_at?`LAST ANALYSIS ${new Date(s.last_analysis_at).toLocaleString()} // READY`:`${s.autonomy_enabled?'AUTONOMOUS COLLECTION + BATCH ANALYSIS ARMED':'MANUAL CONTROL READY'}`}const daily=document.getElementById('shadow-daily');if(daily)daily.disabled=s.analysis_running||shadowState.reports.filter(report=>report.kind==='batch'&&new Date(report.created_at).toDateString()===new Date().toDateString()).length<2}
+function renderModelPicker(models) {
+    const picker = document.getElementById('shadow-model-select');
+    if (!picker) return;
+    const raw = Array.isArray(models) ? models : (Array.isArray(models?.models) ? models.models : []);
+    const list = raw.filter(m => m && typeof m.id === 'string' && m.id.trim());
+    if (!list.length) return;
+    const preferred = shadowState.status?.preferred_model_id || shadowState.status?.autonomy_model_id || localStorage.getItem('aethel.shadow.model') || document.getElementById('model-dropdown')?.value || '';
+    const prevValue = picker.value;
+    picker.replaceChildren();
+    const groups = new Map();
+    list.forEach(m => {
+        const key = String(m.provider || 'Andere').toUpperCase();
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(m);
+    });
+    for (const [providerName, items] of groups.entries()) {
+        const group = document.createElement('optgroup');
+        group.label = providerName;
+        items.forEach(m => {
+            const option = document.createElement('option');
+            option.value = m.id;
+            option.textContent = `${m.name || m.id} (${m.provider || 'KI'})`;
+            group.append(option);
+        });
+        picker.append(group);
+    }
+    const target = [preferred, prevValue, list[0].id].find(id => id && list.some(m => m.id === id)) || list[0].id;
+    picker.value = target;
+}
 
-function renderStream(){const list=document.getElementById('shadow-stream-list');if(!list)return;list.replaceChildren();const items=(shadowState.snapshot.buffer||[]).slice().reverse().slice(0,80);if(!items.length){list.append(el('div','shadow-empty','NO INTERCEPTS'));return}items.forEach(item=>list.append(record(item.title,[item.source_name,item.domain,item.processed?'PROCESSED':'PENDING',new Date(item.published_at).toLocaleString()],item.summary||'')))}
+async function persistShadowModel(modelID) {
+    const clean = String(modelID || '').trim();
+    try { localStorage.setItem('aethel.shadow.model', clean); } catch (_) {}
+    try {
+        const status = await jsonRequest('/model', 'PUT', { model_id: clean });
+        shadowState.status = { ...shadowState.status, ...status };
+        flash(`SHADOW Analyse-Modell gesetzt: ${clean || 'AUTO'}`, 'success');
+    } catch (error) { flash(`SHADOW-Modell konnte nicht gespeichert werden: ${error.message}`, 'error'); }
+}
 
-function regionColor(region){if(region.conflict_level==='WAR')return'#ff244d';if(region.conflict_level==='ESCALATION')return'#ff7a2f';if(region.conflict_level==='TENSION')return'#e6c84c';return'#38c878'}
-function renderRegions(){const list=document.getElementById('shadow-region-list');if(!list)return;list.replaceChildren();if(!shadowState.regions.length){list.append(el('div','shadow-empty','AWAITING AI-EVIDENCE ASSESSMENT'));return}shadowState.regions.forEach(region=>{const row=record(region.region_name,[`SECURITY ${region.security_score}/100`,region.conflict_level,`CONF ${region.confidence}%`,region.trend],region.assessment);row.style.borderLeftColor=regionColor(region);list.append(row)})}
+function renderStatus() {
+    const status = shadowState.status;
+    const values = { sources: status.sources || 0, enabled: status.enabled_sources || 0, pending: status.pending_items || 0, processed: status.processed_items || 0, reports: shadowState.reportMeta?.total ?? (status.reports || 0), regions: shadowState.regions.length };
+    Object.entries(values).forEach(([id, value]) => { const node = document.getElementById(`shadow-metric-${id}`); if (node) node.textContent = String(value); });
+    const bar = document.getElementById('shadow-progress-bar');
+    if (bar) bar.style.width = `${Math.min(100, ((status.pending_items || 0) / (status.batch_min || 40)) * 100)}%`;
+    const label = document.getElementById('shadow-progress-label');
+    const windowLabel = `${status.intake_window_hours || 24}H WINDOW // ${status.context_dossiers || 0} CONTEXT DOSSIERS`;
+    if (label) label.textContent = status.analysis_running ? `AI ANALYSIS RUNNING // ${status.analysis_model_id || 'SELECTED CORE'} // ${windowLabel}` : `${status.pending_items || 0} / ${status.batch_min || 40} ITEMS // ACCUMULATING // ${windowLabel}`;
+    const analyze = document.getElementById('shadow-analyze');
+    if (analyze) { analyze.disabled = (status.pending_items || 0) < (status.batch_min || 40) || Boolean(status.analysis_running); analyze.title = analyze.disabled ? `At least ${status.batch_min || 40} pending items from the last ${status.intake_window_hours || 24} hours are required.` : 'Start one evidence-bound batch.'; }
+    const autonomy = document.getElementById('shadow-autonomy');
+    if (autonomy) { autonomy.textContent = `AUTONOMY: ${status.autonomy_enabled ? 'ON' : 'OFF'}`; autonomy.classList.toggle('active', Boolean(status.autonomy_enabled)); autonomy.setAttribute('aria-pressed', String(Boolean(status.autonomy_enabled))); }
+    const clear = document.getElementById('shadow-clear-data');
+    if (clear) clear.disabled = Boolean(status.analysis_running || status.collection_running);
+}
 
-function renderConflictLinks(){const list=document.getElementById('shadow-conflict-list');if(!list)return;list.replaceChildren();if(!shadowState.conflictLinks.length){list.append(el('div','shadow-empty','NO EVIDENCE-BOUND HOSTILE VECTORS'));return}shadowState.conflictLinks.forEach(link=>{const hostile=link.action!=='MILITARY_SUPPORT';const row=record(`${link.attacker_name}  →  ${link.target_name}`,[link.action,`CONF ${link.confidence}%`,`${link.evidence_ids?.length||0} EVIDENCE`],link.assessment);row.classList.add(hostile?'shadow-vector-hostile':'shadow-vector-support');row.tabIndex=0;const select=()=>renderGlobeSelection({type:'link',value:link});row.addEventListener('click',select);row.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();select()}});list.append(row)})}
+function renderCache() {
+    const body = document.getElementById('shadow-cache-body'); if (!body) return;
+    const cache = shadowState.cache || {}; const reports = cache.reports || {}; const buffer = cache.buffer || {}; const sources = cache.sources || {};
+    const kinds = Object.entries(reports.by_kind || {}).map(([kind, count]) => `${kind}=${count}`).join(' ') || '—';
+    const lines = [
+        `AUTHORITY ${shadowAuthorityLabel(cache.authority)} // GENERATED ${cache.generated_at ? new Date(cache.generated_at).toLocaleString() : '—'} // ${cache.from_cache ? 'CACHE HIT' : 'FRESH COMPUTE'} // TTL ${cache.ttl_seconds || 0}s`,
+        `SOURCES ${sources.healthy || 0}/${sources.total || 0} HEALTHY // ${sources.erroring || 0} ERRORING // ${sources.never_fetched || 0} NEVER FETCHED`,
+        `BUFFER ${buffer.total || 0} RETAINED // ${buffer.pending || 0} PENDING // ${buffer.processed || 0} PROCESSED // ${buffer.stale || 0} STALE // ${buffer.intake_window_hours || 24}H WINDOW // LIMIT ${buffer.retention_limit || 0}`,
+        `DOSSIERS ${reports.total || 0} (${kinds}) // EVIDENCE ${reports.evidence_resolved || 0}/${reports.evidence_records || 0} RESOLVED // ${reports.evidence_unresolved || 0} UNRESOLVED IN ${reports.reports_with_unresolved_evidence || 0} DOSSIER(S)`,
+        `STATE FINGERPRINT ${cache.state_fingerprint ? cache.state_fingerprint.slice(0, 16) : '—'}`,
+        `SCOPE: ${cache.scope || 'NOT STATED'}`
+    ];
+    const gaps = Array.isArray(cache.data_gaps) ? cache.data_gaps : [];
+    body.replaceChildren(...lines.map(line => el('div', '', line)), ...(gaps.length ? [el('div', 'shadow-empty', 'DATA GAPS // ' + gaps.join(' // '))] : []));
+}
 
-function renderGlobeSelection(selection){const node=document.getElementById('shadow-globe-selection');if(!node)return;node.replaceChildren();if(!selection?.value){node.textContent='SELECT A REGION OR CONFLICT VECTOR';return}const value=selection.value;if(selection.type==='link'){node.append(el('span','shadow-selection-kicker',value.action),el('strong','',`${value.attacker_name} → ${value.target_name}`),el('p','',value.assessment||'No assessment supplied.'),el('small','',`CONFIDENCE ${value.confidence}% // ${value.evidence_ids?.length||0} EVIDENCE OBJECTS`));return}node.append(el('span','shadow-selection-kicker',value.conflict_level),el('strong','',value.region_name),el('p','',value.assessment||'No assessment supplied.'),el('small','',`SECURITY ${value.security_score}/100 // CONFIDENCE ${value.confidence}%`))}
+function regionColor(region) {
+    if (region.conflict_level === 'WAR') return '#ff244d';
+    if (region.conflict_level === 'ESCALATION') return '#ff7a2f';
+    if (region.conflict_level === 'TENSION') return '#e6c84c';
+    return '#38c878';
+}
 
-function reportText(report){const vectors=(report.conflict_links||[]).map(link=>`${link.attacker_name} → ${link.target_name} // ${link.action} // CONF ${link.confidence}%\n${link.assessment}`).join('\n\n')||'—';const forecasts=(report.forecast_matrix||[]).map(item=>`${item.sector} // ${item.horizon} // ${item.direction||'SCENARIO'} // ${item.probability}%\n${(item.instruments||[]).join(' · ')}\n${item.prediction}`).join('\n\n')||'—';const markets=(report.market_snapshot||[]).map(item=>`${item.symbol} // ${formatMarketPrice(item)} ${item.currency||''} // ${(Number(item.change_24h_percent)||0).toFixed(2)}% / 24H`).join('\n')||'—';return `THREAT: ${report.threat_level}\nITEMS: ${report.items_analyzed}\nSHA-256: ${report.content_sha256}\n\nEXECUTIVE SUMMARY\n${report.summary}\n\nTACTICAL SITUATION\n${report.situation}\n\nCUI BONO\n${report.cui_bono}\n\nSTRATEGIC REALITY\n${report.strategic_reality}\n\nDIVERGENCES\n${report.divergences||'—'}\n\nCONFIRMED VECTORS\n${report.confirmed_vectors||'—'}\n\nDIRECTED CONFLICT VECTORS\n${vectors}\n\n72H FORECAST MATRIX\n${forecasts}\n\nSPHERE MARKET PULSE SNAPSHOT\n${markets}`}
-function renderReports(){const list=document.getElementById('shadow-report-list');if(!list)return;list.replaceChildren();if(!shadowState.reports.length){list.append(el('div','shadow-empty','NO DOSSIERS'));return}shadowState.reports.forEach(report=>{const actions=el('div','shadow-actions');actions.append(button('READ',()=>{const body=document.getElementById('shadow-report-body');if(body)body.textContent=reportText(report)}),button('JSON',()=>void exportReport(report.id,'json')),button('MARKDOWN',()=>void exportReport(report.id,'markdown')));const row=record(`${report.kind==='daily'?'MASTER // ':''}${report.threat_level} // ${new Date(report.created_at).toLocaleString()}`,[`${report.items_analyzed} ITEMS`,`${report.regions?.length||0} REGIONS`,`${report.conflict_links?.length||0} VECTORS`],report.summary);row.append(actions);list.append(row)})}
+function renderRegions() {
+    const list = document.getElementById('shadow-region-list'); if (!list) return;
+    list.replaceChildren();
+    if (controls.summary) controls.summary.textContent = `${shadowFilterSummary(readTacticalFilters())} // ${shadowState.regionMeta ? shadowPagerLabel(shadowState.regionMeta) : 'NO RESULT'}`;
+    list.append(el('div', 'shadow-record-meta', shadowState.regionMeta ? shadowAuthorityLabel(shadowState.regionMeta.authority) : 'AUTHORITY NOT STATED'));
+    if (!shadowState.regions.length) { list.append(el('div', 'shadow-empty', shadowEmptyState('regions', shadowState.regionMeta, readTacticalFilters()))); return; }
+    shadowState.regions.forEach(region => {
+        const row = record(region.region_name, [`SECURITY ${region.security_score}/100`, region.conflict_level, `CONF ${region.confidence}%`, region.trend, shadowEvidenceLabel(region.evidence), `DOSSIER ${new Date(region.report_created_at).toLocaleString()}`], region.assessment);
+        row.style.borderLeftColor = regionColor(region); row.tabIndex = 0;
+        row.querySelector('.shadow-record-meta')?.append(button('INSPECT', () => actions.inspectRow('region', region)));
+        const select = () => renderGlobeSelection({ type: 'region', value: region });
+        row.addEventListener('click', select); row.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(); } });
+        list.append(row);
+    });
+}
 
-function renderLatestDossiers(){const list=document.getElementById('shadow-latest-dossier-list');if(!list)return;list.replaceChildren();const reports=shadowState.reports.slice(0,6);if(!reports.length){list.append(el('div','shadow-empty','NO COMPLETED DOSSIERS'));return}reports.forEach((report,index)=>{const details=el('details','shadow-dossier-disclosure');details.open=index===0;const summary=el('summary');summary.append(el('strong','',`${report.kind==='daily'?'MASTER // ':''}${report.threat_level}`),el('span','',`${new Date(report.created_at).toLocaleString()} // ${report.items_analyzed} ITEMS`));const body=el('div','shadow-dossier-preview',report.summary);const actions=el('div','shadow-actions');actions.append(button('OPEN ARCHIVE',()=>{activateTab('reports');const reader=document.getElementById('shadow-report-body');if(reader)reader.textContent=reportText(report)}),button('JSON',()=>void exportReport(report.id,'json')),button('MARKDOWN',()=>void exportReport(report.id,'markdown')));details.append(summary,body,actions);list.append(details)})}
+function renderConflictLinks() {
+    const list = document.getElementById('shadow-conflict-list'); if (!list) return;
+    list.replaceChildren();
+    const meta = shadowState.linkMeta;
+    list.append(el('div', 'shadow-record-meta', meta ? `${shadowAuthorityLabel(meta.authority)} // ${shadowPagerLabel(meta)}` : 'AUTHORITY NOT STATED'));
+    if (!shadowState.conflictLinks.length) { list.append(el('div', 'shadow-empty', shadowEmptyState('links', meta, readTacticalFilters()))); return; }
+    shadowState.conflictLinks.forEach(link => {
+        const row = record(`${link.attacker_name}  →  ${link.target_name}`, [link.action, `CONF ${link.confidence}%`, shadowEvidenceLabel(link.evidence), `DOSSIER ${new Date(link.report_created_at).toLocaleString()}`], link.assessment);
+        row.classList.add(link.action === 'MILITARY_SUPPORT' ? 'shadow-vector-support' : 'shadow-vector-hostile'); row.tabIndex = 0;
+        row.querySelector('.shadow-record-meta')?.append(button('INSPECT', () => actions.inspectRow('link', link)));
+        const select = () => renderGlobeSelection({ type: 'link', value: link });
+        row.addEventListener('click', select); row.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(); } });
+        list.append(row);
+    });
+}
 
-function formatMarketPrice(point){if(!Number.isFinite(Number(point.price)))return'—';const digits=Number(point.price)<10?4:2;return new Intl.NumberFormat(undefined,{maximumFractionDigits:digits}).format(Number(point.price))}
-function renderForecastMatrix(){const market=document.getElementById('shadow-market-snapshot');const list=document.getElementById('shadow-forecast-list');if(!market||!list)return;market.replaceChildren();list.replaceChildren();const report=shadowState.reports[0];if(!report){market.append(el('div','shadow-empty','AWAITING TRUSTED MARKET PULSE SNAPSHOT'));list.append(el('div','shadow-empty','AWAITING FIRST EVIDENCE-BOUND DOSSIER'));return}const priority=['BTC','GOLD','BRENT','WTI','ETH','SP500','NASDAQ','DAX','EURUSD','USDJPY'];const points=(report.market_snapshot||[]).slice().sort((a,b)=>priority.indexOf(a.symbol)-priority.indexOf(b.symbol));points.forEach(point=>{const card=el('article','shadow-market-point');const change=Number(point.change_24h_percent)||0;card.dataset.direction=change>0?'up':change<0?'down':'flat';card.append(el('strong','',point.symbol),el('span','',`${formatMarketPrice(point)} ${point.currency||''}`),el('small','',`${change>=0?'+':''}${change.toFixed(2)}% / 24H`));market.append(card)});const forecasts=(report.forecast_matrix||[]).slice().sort((a,b)=>(a.horizon==='72h'?0:1)-(b.horizon==='72h'?0:1));if(!forecasts.length){list.append(el('div','shadow-empty','DOSSIER CONTAINS NO FORECAST MATRIX'));return}forecasts.forEach(forecast=>{const card=el('article','shadow-forecast-card');card.dataset.direction=String(forecast.direction||'').toLowerCase();const head=el('div','shadow-forecast-head');head.append(el('strong','',forecast.sector||'SCENARIO'),el('span','',`${forecast.horizon||'—'} // ${forecast.probability||0}%`));const instruments=(forecast.instruments||[]).join(' · ');card.append(head,el('div','shadow-forecast-direction',`${forecast.direction||'SCENARIO'}${instruments?` // ${instruments}`:''}`),el('p','',forecast.prediction||''),el('small','',`${forecast.evidence_ids?.length||0} EVIDENCE OBJECTS // SCENARIO, NOT CERTAINTY`));list.append(card)})}
+function renderGlobeSelection(selection) {
+    shadowState.selection = selection || null;
+    const node = document.getElementById('shadow-globe-selection'); if (!node) return;
+    if (!selection?.value) { node.textContent = 'SELECT A REGION OR CONFLICT VECTOR'; return; }
+    const value = selection.value;
+    const lines = selection.type === 'link'
+        ? [`${value.action} // MODEL INFERENCE`, `${value.attacker_name} → ${value.target_name}`, value.assessment || 'No assessment supplied.', `ATTACKER ${value.attacker_latitude}/${value.attacker_longitude} → TARGET ${value.target_latitude}/${value.target_longitude}`, `CONFIDENCE ${value.confidence}% // ${shadowEvidenceLabel(value.evidence)} // DOSSIER ${value.report_id || '—'} (${value.report_kind || '—'})`]
+        : [`${value.conflict_level} // MODEL INFERENCE`, value.region_name, value.assessment || 'No assessment supplied.', `SECURITY ${value.security_score}/100 // CONFIDENCE ${value.confidence}% // TREND ${value.trend}`, `${value.latitude}/${value.longitude} // ${shadowEvidenceLabel(value.evidence)} // DOSSIER ${value.report_id || '—'} (${value.report_kind || '—'})`];
+    node.replaceChildren(...lines.map((line, index) => el(index === 1 ? 'strong' : 'p', index === 0 ? 'shadow-selection-kicker' : '', line)));
+    node.append(button('OPEN DOSSIER', () => actions.openReport(value.report_id || '')));
+}
 
-function renderSources(){const list=document.getElementById('shadow-source-list');if(!list)return;list.replaceChildren();(shadowState.snapshot.sources||[]).forEach(source=>{const row=el('div','shadow-source-row');const name=input();name.value=source.name;const url=input('', 'url');url.value=source.url;const kind=el('select','shadow-select');['rss','telegram','web'].forEach(value=>{const option=el('option','',value.toUpperCase());option.value=value;option.selected=source.type===value;kind.append(option)});kind.title='Collector type';const domain=input();domain.value=source.domain;domain.classList.add('shadow-source-domain');const enabled=el('input','shadow-toggle');enabled.type='checkbox';enabled.checked=source.enabled;enabled.title='Enabled';const actions=el('div','shadow-actions');actions.append(button('SAVE',()=>void updateSource(source,name,url,kind,domain,enabled)),button('DELETE',()=>void deleteSource(source.id)));row.append(name,url,kind,domain,enabled,actions);if(source.last_error)row.title=source.last_error;list.append(row)})}
+function renderStream() {
+    const list = document.getElementById('shadow-stream-list'); if (!list) return;
+    list.replaceChildren();
+    if (controls.streamPager) controls.streamPager.textContent = shadowState.itemMeta ? `${shadowPagerLabel(shadowState.itemMeta)} // ${shadowAuthorityLabel(shadowState.itemMeta.authority)}` : 'NO RESULT';
+    if (!shadowState.items.length) { list.append(el('div', 'shadow-empty', shadowEmptyState('items', shadowState.itemMeta, readStreamFilters()))); return; }
+    shadowState.items.forEach(item => {
+        const sourceState = item.source_in_registry ? (item.source_state || 'NEVER FETCHED') : 'SOURCE NOT IN REGISTRY';
+        const row = record(item.title, [item.source_name, item.domain, String(item.status).toUpperCase(), item.fresh ? 'FRESH' : 'STALE', sourceState, new Date(item.published_at || item.collected_at).toLocaleString()], item.summary || 'No summary supplied by the collector.');
+        if (item.source_note) row.append(el('div', 'shadow-record-meta', item.source_note));
+        if (item.url) { const link = el('a', 'shadow-record-meta', item.url); link.href = item.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; row.append(link); }
+        list.append(row);
+    });
+}
 
-async function collectShadow(){const node=document.getElementById('shadow-collect');if(node)node.disabled=true;flash('Collecting next bounded source rotation…');try{const result=await jsonRequest('/collect','POST',{source_limit:8});flash(`${result.added} new intercepts collected.`,'success');await refreshShadowOSINT()}catch(error){flash(`Collection failed: ${error.message}`,'error')}finally{if(node)node.disabled=false}}
-async function analyzeShadow(daily){const id=daily?'shadow-daily':'shadow-analyze';const node=document.getElementById(id);const state=document.getElementById('shadow-analysis-state');if(node)node.disabled=true;if(state){state.dataset.level='running';state.textContent=daily?'DAILY MASTER SYNTHESIS RUNNING':'MANUAL 40–60 ITEM ANALYSIS RUNNING'}flash(daily?'Generating daily master synthesis…':'Analyzing evidence-bound 40–60 item batch…');try{const model=document.getElementById('model-dropdown')?.value||'';const report=await jsonRequest(daily?'/daily':'/analyze','POST',{model_id:model});if(state){state.dataset.level='ready';state.textContent=`DOSSIER GENERATED // ${report.items_analyzed} ITEMS`}flash(`SHADOW ${report.kind} dossier generated.`,'success');await refreshShadowOSINT();activateTab('reports')}catch(error){if(state){state.dataset.level='error';state.textContent=`ANALYSIS FAILED // ${error.message}`}flash(`Analysis failed: ${error.message}`,'error')}finally{if(node)node.disabled=false}}
-async function toggleShadowAutonomy(){const current=Boolean(shadowState.status.autonomy_enabled);const node=document.getElementById('shadow-autonomy');if(node)node.disabled=true;try{const model=document.getElementById('model-dropdown')?.value||'';const status=await jsonRequest('/autonomy','PUT',{enabled:!current,model_id:model});shadowState.status={...shadowState.status,...status};renderStatus();flash(`SHADOW autonomy ${status.autonomy_enabled?'armed':'disarmed'}.`,'success')}catch(error){const state=document.getElementById('shadow-analysis-state');if(state){state.dataset.level='error';state.textContent=`AUTONOMY CHANGE FAILED // ${error.message}`}flash(`Autonomy change failed: ${error.message}`,'error')}finally{if(node)node.disabled=false}}
-async function saveNewSource(fields){try{await jsonRequest('/sources','POST',{name:fields.name.value.trim(),url:fields.url.value.trim(),type:fields.kind.value,domain:fields.domain.value.trim()||'military',enabled:true,priority:3});fields.name.value='';fields.url.value='';await refreshShadowOSINT();flash('Source added.','success')}catch(error){flash(`Source rejected: ${error.message}`,'error')}}
-async function updateSource(source,name,url,kind,domain,enabled){try{await jsonRequest('/sources','PUT',{...source,name:name.value.trim(),url:url.value.trim(),type:kind.value,domain:domain.value.trim(),enabled:enabled.checked});await refreshShadowOSINT();flash('Source updated.','success')}catch(error){flash(`Source update failed: ${error.message}`,'error')}}
-async function deleteSource(id){try{await request(`/sources?id=${encodeURIComponent(id)}`,{method:'DELETE'});await refreshShadowOSINT();flash('Source deleted.','success')}catch(error){flash(`Source deletion failed: ${error.message}`,'error')}}
-async function clearShadowData(){const confirmed=window.confirm('Alle SHADOW-Meldungen, Dossiers, Regionen und Forecasts dauerhaft löschen?\n\nQuellen, Systemprompt und API-Keys bleiben erhalten. Die Autonomie wird deaktiviert.');if(!confirmed)return;const node=document.getElementById('shadow-clear-data');if(node)node.disabled=true;flash('Clearing SHADOW operational data…');try{await jsonRequest('/data','DELETE',{confirmation:'DELETE SHADOW DATA'});shadowState={...shadowState,status:{},snapshot:{},reports:[],regions:[],conflictLinks:[]};if(commandGlobe)commandGlobe.setData([],[]);await refreshShadowOSINT();flash('SHADOW operational data cleared. Sources, doctrine and API keys were preserved.','success')}catch(error){flash(`SHADOW data deletion failed: ${error.message}`,'error')}finally{if(node)node.disabled=false}}
-async function saveDoctrine(){const prompt=document.getElementById('shadow-system-prompt');try{await jsonRequest('/prompt','PUT',{system_prompt:prompt.value});flash('SHADOW doctrine sealed.','success')}catch(error){flash(`Doctrine rejected: ${error.message}`,'error')}}
-async function exportReport(id,format){try{const response=await fetch(`${API}/export?id=${encodeURIComponent(id)}&format=${encodeURIComponent(format)}`);if(!response.ok)throw new Error(`HTTP ${response.status}`);const blob=await response.blob();const url=URL.createObjectURL(blob);const link=el('a');link.href=url;link.download=`shadow-${id}.${format==='markdown'?'md':'json'}`;link.click();URL.revokeObjectURL(url)}catch(error){flash(`Export failed: ${error.message}`,'error')}}
+function renderReports() {
+    const list = document.getElementById('shadow-report-list'); if (!list) return;
+    list.replaceChildren();
+    const meta = shadowState.reportMeta;
+    if (controls.archivePager) controls.archivePager.textContent = `${shadowPagerLabel(meta || {})} // ${shadowArchiveSummary(readArchiveFilters())}`;
+    if (controls.archivePrev) controls.archivePrev.disabled = !meta || meta.offset <= 0;
+    if (controls.archiveNext) controls.archiveNext.disabled = !meta || !meta.has_more;
+    list.append(el('div', 'shadow-record-meta', meta ? shadowAuthorityLabel(meta.authority) : 'AUTHORITY NOT STATED'));
+    if (!shadowState.reports.length) { list.append(el('div', 'shadow-empty', shadowEmptyState('reports', meta, readArchiveFilters()))); return; }
+    shadowState.reports.forEach(summary => {
+        const row = record(`${summary.kind === 'daily' ? 'MASTER // ' : ''}${summary.threat_level} // ${new Date(summary.created_at).toLocaleString()}`, [`${summary.items_analyzed} ITEMS`, `${summary.regions} REGIONS`, `${summary.conflict_links} VECTORS`, `${summary.forecast_matrix} FORECASTS`, shadowEvidenceLabel(summary.evidence), ...(summary.source_names || []).slice(0, 3)], `${summary.summary}${summary.summary_truncated ? ' …' : ''}`);
+        const rowActions = el('div', 'shadow-actions');
+        rowActions.append(button('READ', () => actions.openReport(summary.id)), button('JSON', () => actions.exportCurrent('json', summary.id)), button('MD', () => actions.exportCurrent('markdown', summary.id)));
+        row.append(rowActions); list.append(row);
+    });
+}
+
+function renderLatestDossiers() {
+    const list = document.getElementById('shadow-latest-dossier-list'); if (!list) return;
+    list.replaceChildren();
+    const reports = shadowState.reports.slice(0, 6);
+    if (!reports.length) { list.append(el('div', 'shadow-empty', shadowEmptyState('reports', shadowState.reportMeta, readArchiveFilters()))); return; }
+    reports.forEach((summary, index) => {
+        const details = el('details', 'shadow-dossier-disclosure'); details.open = index === 0;
+        const head = el('summary'); head.append(el('strong', '', `${summary.kind === 'daily' ? 'MASTER // ' : ''}${summary.threat_level}`), el('span', '', `${new Date(summary.created_at).toLocaleString()} // ${summary.items_analyzed} ITEMS // ${shadowEvidenceLabel(summary.evidence)}`));
+        const rowActions = el('div', 'shadow-actions'); rowActions.append(button('OPEN ARCHIVE', () => actions.openReport(summary.id)), button('JSON', () => actions.exportCurrent('json', summary.id)), button('MD', () => actions.exportCurrent('markdown', summary.id)));
+        details.append(head, el('div', 'shadow-dossier-preview', `${summary.summary}${summary.summary_truncated ? ' …' : ''}`), rowActions); list.append(details);
+    });
+}
+
+function formatMarketPrice(point) {
+    if (!Number.isFinite(Number(point.price))) return '—';
+    return new Intl.NumberFormat(undefined, { maximumFractionDigits: Number(point.price) < 10 ? 4 : 2 }).format(Number(point.price));
+}
+
+function renderForecastMatrix() {
+    const market = document.getElementById('shadow-market-snapshot'); const list = document.getElementById('shadow-forecast-list');
+    if (!market || !list) return;
+    market.replaceChildren(); list.replaceChildren();
+    const report = shadowState.latestReport;
+    if (!report) { market.append(el('div', 'shadow-empty', 'NO SEALED DOSSIER // NO MARKET PULSE SNAPSHOT TO SHOW')); list.append(el('div', 'shadow-empty', 'AWAITING FIRST EVIDENCE-BOUND DOSSIER')); return; }
+    const priority = ['BTC', 'GOLD', 'BRENT', 'WTI', 'ETH', 'SP500', 'NASDAQ', 'DAX', 'EURUSD', 'USDJPY'];
+    const points = (report.market_snapshot || []).slice().sort((a, b) => priority.indexOf(a.symbol) - priority.indexOf(b.symbol));
+    if (!points.length) market.append(el('div', 'shadow-empty', 'DOSSIER CONTAINS NO MARKET PULSE SNAPSHOT'));
+    points.forEach(point => {
+        const card = el('article', 'shadow-market-point'); const change = Number(point.change_24h_percent) || 0;
+        card.dataset.direction = change > 0 ? 'up' : change < 0 ? 'down' : 'flat';
+        card.append(el('strong', '', point.symbol), el('span', '', `${formatMarketPrice(point)} ${point.currency || ''}`), el('small', '', `${change >= 0 ? '+' : ''}${change.toFixed(2)}% / 24H // CAPTURED ${new Date(point.observed_at).toLocaleString()}`));
+        market.append(card);
+    });
+    const forecasts = report.forecast_matrix || [];
+    if (!forecasts.length) { list.append(el('div', 'shadow-empty', 'DOSSIER CONTAINS NO FORECAST MATRIX')); return; }
+    forecasts.forEach(forecast => {
+        const card = el('article', 'shadow-forecast-card'); card.dataset.direction = String(forecast.direction || '').toLowerCase();
+        const head = el('div', 'shadow-forecast-head'); head.append(el('strong', '', forecast.sector || 'SCENARIO'), el('span', '', `${forecast.horizon || '—'} // ${forecast.probability || 0}%`));
+        const instruments = (forecast.instruments || []).join(' · ');
+        card.append(head, el('div', 'shadow-forecast-direction', `${forecast.direction || 'SCENARIO'}${instruments ? ` // ${instruments}` : ''}`), el('p', '', forecast.prediction || ''), el('small', '', `${forecast.evidence_ids?.length || 0} EVIDENCE IDS // SCENARIO, NOT CERTAINTY`));
+        list.append(card);
+    });
+}
+
+function sourceHealthLine(source) {
+    const parts = [source.enabled ? 'ENABLED' : 'DISABLED', source.last_state ? source.last_state.toUpperCase() : 'NEVER FETCHED', source.last_fetch ? new Date(source.last_fetch).toLocaleString() : 'NO FETCH RECORDED'];
+    if (source.last_error) parts.push(`ERROR: ${source.last_error}`); else parts.push('NO ERROR RECORDED');
+    return parts;
+}
+
+function renderSources() {
+    const list = document.getElementById('shadow-source-list'); if (!list) return;
+    list.replaceChildren();
+    if (!shadowState.sources.length) { list.append(el('div', 'shadow-empty', shadowEmptyState('sources', null, null))); return; }
+    shadowState.sources.forEach(source => {
+        const row = el('div', 'shadow-source-row'); const name = el('input', 'shadow-input'); name.value = source.name;
+        const url = el('input', 'shadow-input'); url.type = 'url'; url.value = source.url;
+        const kind = el('select', 'shadow-select'); ['rss', 'telegram', 'web'].forEach(value => { const option = el('option', '', value.toUpperCase()); option.value = value; option.selected = source.type === value; kind.append(option); });
+        const domainInput = el('input', 'shadow-input shadow-source-domain'); domainInput.value = source.domain;
+        const enabled = el('input', 'shadow-toggle'); enabled.type = 'checkbox'; enabled.checked = source.enabled; enabled.title = 'Enabled';
+        const health = el('div', 'shadow-record-meta'); sourceHealthLine(source).forEach(line => health.append(el('span', '', line)));
+        const rowActions = el('div', 'shadow-actions'); rowActions.append(button('SAVE', () => void updateSource(source, name, url, kind, domainInput, enabled)), button('DELETE', () => void deleteSource(source.id)));
+        row.append(name, url, kind, domainInput, enabled, health, rowActions); list.append(row);
+    });
+}
+
+function reportText(report) {
+    const vectors = (report.conflict_links || []).map(link => `${link.attacker_name} → ${link.target_name} // ${link.action} // CONF ${link.confidence}%\n${link.assessment}`).join('\n\n') || '—';
+    const forecasts = (report.forecast_matrix || []).map(item => `${item.sector} // ${item.horizon} // ${item.direction || 'SCENARIO'} // ${item.probability}%\n${(item.instruments || []).join(' · ')}\n${item.prediction}`).join('\n\n') || '—';
+    const markets = (report.market_snapshot || []).map(item => `${item.symbol} // ${formatMarketPrice(item)} ${item.currency || ''} // ${(Number(item.change_24h_percent) || 0).toFixed(2)}% / 24H`).join('\n') || '—';
+    const regions = (report.regions || []).map(region => `${region.region_name} // ${region.conflict_level} // SECURITY ${region.security_score}/100 // CONF ${region.confidence}% // ${region.trend}\n${region.assessment}`).join('\n\n') || '—';
+    return `THREAT: ${report.threat_level}\nKIND: ${report.kind || '—'}\nITEMS: ${report.items_analyzed}\nCREATED: ${new Date(report.created_at).toLocaleString()}\nSHA-256: ${report.content_sha256}\n\nEXECUTIVE SUMMARY\n${report.summary}\n\nTACTICAL SITUATION\n${report.situation}\n\nCUI BONO\n${report.cui_bono}\n\nSTRATEGIC REALITY\n${report.strategic_reality}\n\nDIVERGENCES\n${report.divergences || '—'}\n\nCONFIRMED VECTORS\n${report.confirmed_vectors || '—'}\n\nREGIONAL ASSESSMENTS\n${regions}\n\nDIRECTED CONFLICT VECTORS\n${vectors}\n\n72H FORECAST MATRIX\n${forecasts}\n\nSPHERE MARKET PULSE SNAPSHOT\n${markets}`;
+}
+
+function provenanceText(provenance) {
+    if (!provenance) return 'NO PROVENANCE RETURNED BY THE BACKEND.';
+    const evidence = provenance.evidence || { items: [] };
+    const lines = [`AUTHORITY: ${shadowAuthorityLabel(provenance.authority)}`, `EVIDENCE: ${evidence.resolved || 0}/${evidence.total || 0} RESOLVED // ${evidence.unresolved || 0} UNRESOLVED`, evidence.note || '', `INTEGRITY: ${provenance.integrity || 'NOT STATED'}`];
+    (evidence.items || []).forEach(ref => lines.push(`- ${ref.id} [${ref.status}] ${ref.source_name || ref.source_id || '—'} ${ref.published_at ? new Date(ref.published_at).toLocaleString() : ''} ${ref.title || ref.reason || ''}`));
+    (provenance.sources || []).forEach(source => lines.push(`SOURCE ${source.name} (${source.domain || '—'}): ${source.enabled ? 'ENABLED' : 'DISABLED'} // ${String(source.last_state || 'never fetched').toUpperCase()} // REFERENCED ${source.referenced_items}${source.last_error ? ' // ERROR ' + source.last_error : ''}${source.in_registry === false ? ' // NOT IN REGISTRY' : ''}`));
+    (provenance.caveats || []).forEach(caveat => lines.push(`CAVEAT: ${caveat}`));
+    return lines.filter(Boolean).join('\n');
+}
+
+function renderDetail(title, bodyText, provenance) {
+    const body = document.getElementById('shadow-report-body'); const provenanceNode = document.getElementById('shadow-report-provenance');
+    if (body) body.textContent = title + '\n\n' + bodyText;
+    if (provenanceNode) provenanceNode.textContent = provenanceText(provenance);
+}
+
+async function openReport(reportID) {
+    activateTab('reports');
+    if (!reportID) { renderDetail('REPORT READER', 'No dossier selected. Pick a dossier from the archive.', null); return; }
+    try {
+        const detail = await request('/report?id=' + encodeURIComponent(reportID));
+        renderDetail(`SHADOW DOSSIER ${detail.report.id}`, reportText(detail.report), detail.provenance);
+        shadowState.currentReportID = detail.report.id;
+        sessionStorage.removeItem('aethel.shadow.openReport');
+    } catch (error) { flash(`DOSSIER READ FAILED: ${error.message}`, 'error'); }
+}
+
+async function inspectRow(kind, row) {
+    activateTab('reports'); renderGlobeSelection({ type: kind, value: row });
+    const title = kind === 'region' ? `REGION ${row.region_name}` : `${row.attacker_name} → ${row.target_name} (${row.action})`;
+    const fields = Object.entries(row).map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : String(value)}`).join('\n');
+    shadowState.currentReportID = row.report_id || '';
+    let provenance = null;
+    try { if (row.report_id) provenance = (await request('/report?id=' + encodeURIComponent(row.report_id))).provenance; }
+    catch (error) { provenance = { caveats: [`provenance unavailable: ${error.message}`] }; }
+    renderDetail(title, fields, provenance);
+}
+
+async function exportCurrent(format, reportID) {
+    const id = reportID || shadowState.currentReportID;
+    if (!id) { flash('EXPORT FAILED: no dossier is open.', 'error'); return; }
+    try {
+        const response = await fetch(`${SHADOW_API}/export/report?id=${encodeURIComponent(id)}&format=${encodeURIComponent(format)}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        await downloadResponse(response, `shadow-${id}.${format === 'markdown' ? 'md' : 'json'}`);
+        flash(`Dossier export (${format}) downloaded with provenance.`, 'success');
+    } catch (error) { flash(`EXPORT FAILED: ${error.message}`, 'error'); }
+}
+
+async function exportLinks(format) {
+    try {
+        const query = shadowLinkQuery(readTacticalFilters());
+        const response = await fetch(`${SHADOW_API}/export/links${query}${query ? '&' : '?'}format=${encodeURIComponent(format)}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        await downloadResponse(response, `shadow-vectors.${format === 'markdown' ? 'md' : 'json'}`);
+        flash(`Vector export (${format}) downloaded with provenance.`, 'success');
+    } catch (error) { flash(`VECTOR EXPORT FAILED: ${error.message}`, 'error'); }
+}
+
+async function collectShadow() {
+    const node = document.getElementById('shadow-collect'); if (node) node.disabled = true;
+    flash('Collecting next bounded source rotation…');
+    try { const result = await jsonRequest('/collect', 'POST', { source_limit: 8 }); flash(`${result.added} new intercepts collected.`, 'success'); await refreshShadowOSINT(); }
+    catch (error) { flash(`Collection failed: ${error.message}`, 'error'); }
+    finally { if (node) node.disabled = false; }
+}
+
+async function analyzeShadow(daily) {
+    const node = document.getElementById(daily ? 'shadow-daily' : 'shadow-analyze'); const state = document.getElementById('shadow-analysis-state');
+    if (node) node.disabled = true;
+    if (state) { state.dataset.level = 'running'; state.textContent = daily ? 'DAILY MASTER SYNTHESIS RUNNING' : 'MANUAL 40–60 ITEM ANALYSIS RUNNING'; }
+    flash(daily ? 'Generating daily master synthesis…' : 'Analyzing evidence-bound 40–60 item batch…');
+    try {
+        const report = await jsonRequest(daily ? '/daily' : '/analyze', 'POST', { model_id: selectedShadowModelID() });
+        if (state) { state.dataset.level = 'ready'; state.textContent = `DOSSIER GENERATED // ${report.items_analyzed} ITEMS`; }
+        flash(`SHADOW ${report.kind} dossier generated.`, 'success'); await refreshShadowOSINT(); activateTab('reports'); await openReport(report.id);
+    } catch (error) { if (state) { state.dataset.level = 'error'; state.textContent = `ANALYSIS FAILED // ${error.message}`; } flash(`Analysis failed: ${error.message}`, 'error'); }
+    finally { if (node) node.disabled = false; }
+}
+
+async function toggleShadowAutonomy() {
+    const node = document.getElementById('shadow-autonomy'); if (node) node.disabled = true;
+    try {
+        const status = await jsonRequest('/autonomy', 'PUT', { enabled: !shadowState.status.autonomy_enabled, model_id: selectedShadowModelID() });
+        shadowState.status = { ...shadowState.status, ...status }; renderStatus();
+        flash(`SHADOW autonomy ${status.autonomy_enabled ? 'armed' : 'disarmed'}.`, 'success');
+    } catch (error) { flash(`Autonomy change failed: ${error.message}`, 'error'); }
+    finally { if (node) node.disabled = false; }
+}
+
+async function saveNewSource(fields) {
+    try { await jsonRequest('/sources', 'POST', { name: fields.name.value.trim(), url: fields.url.value.trim(), type: fields.kind.value, domain: fields.domain.value.trim() || 'military', enabled: true, priority: 3 }); fields.name.value = ''; fields.url.value = ''; await refreshShadowOSINT(); flash('Source added.', 'success'); }
+    catch (error) { flash(`Source rejected: ${error.message}`, 'error'); }
+}
+
+async function updateSource(source, name, url, kind, domain, enabled) {
+    try { await jsonRequest('/sources', 'PUT', { ...source, name: name.value.trim(), url: url.value.trim(), type: kind.value, domain: domain.value.trim(), enabled: enabled.checked }); await refreshShadowOSINT(); flash('Source updated.', 'success'); }
+    catch (error) { flash(`Source update failed: ${error.message}`, 'error'); }
+}
+
+async function deleteSource(id) {
+    try { await request(`/sources?id=${encodeURIComponent(id)}`, { method: 'DELETE' }); await refreshShadowOSINT(); flash('Source deleted.', 'success'); }
+    catch (error) { flash(`Source deletion failed: ${error.message}`, 'error'); }
+}
+
+async function clearShadowData() {
+    // The operator-visible button label is "ALLES LÖSCHEN"; this helper only runs after the explicit confirmation below.
+    if (!window.confirm('Alle SHADOW-Meldungen, Dossiers, Regionen und Forecasts dauerhaft löschen?\n\nQuellen, Systemprompt und API-Keys bleiben erhalten. Die Autonomie wird deaktiviert.')) return;
+    const node = document.getElementById('shadow-clear-data'); if (node) node.disabled = true;
+    flash('Clearing SHADOW operational data…');
+    try {
+        await jsonRequest('/data', 'DELETE', { confirmation: 'DELETE SHADOW DATA' });
+        Object.assign(shadowState, { status: {}, cache: {}, reports: [], reportMeta: null, regions: [], regionMeta: null, conflictLinks: [], linkMeta: null, items: [], itemMeta: null, latestReport: null, currentReportID: '', selection: null, archiveOffset: 0, streamOffset: 0 });
+        if (commandGlobe) commandGlobe.setData([], []);
+        await refreshShadowOSINT(); flash('SHADOW operational data cleared. Sources, doctrine and API keys were preserved.', 'success');
+    } catch (error) { flash(`SHADOW data deletion failed: ${error.message}`, 'error'); }
+    finally { if (node) node.disabled = false; }
+}
+
+async function saveDoctrine() {
+    try { await jsonRequest('/prompt', 'PUT', { system_prompt: document.getElementById('shadow-system-prompt').value }); flash('SHADOW doctrine sealed.', 'success'); }
+    catch (error) { flash(`Doctrine rejected: ${error.message}`, 'error'); }
+}

@@ -37,6 +37,10 @@ func TestCodeWorkspaceDoesNotSelectInternalRuntimeData(t *testing.T) {
 }
 
 func TestCodeWorkspaceWriteReadAndSnapshot(t *testing.T) {
+	// The snapshot store is rooted at a process-relative path, so a write test running
+	// with the package directory as its working directory deposits sealed snapshots
+	// inside the repository. Relocating the working directory keeps them in a temp dir.
+	t.Chdir(t.TempDir())
 	root := t.TempDir()
 	if err := SetCodeWorkspaceRoot(root); err != nil {
 		t.Fatal(err)

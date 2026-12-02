@@ -1,0 +1,78 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   VGT AETHEL — COMPOSER BUTTON STATES
+   ═══════════════════════════════════════════════════════════════════════════
+
+   The composer button carries one control with two states: it sends a message, and it
+   stops the run it started.
+
+   WHY ONE BUTTON. A run in the chat previously had no stop control at all. The cancel
+   endpoint and the cancel call both existed, but they were reached only implicitly — by
+   sending a new message, which cancelled the previous run as a side effect. An operator
+   watching an agent work had nothing to press.
+
+   Reusing the composer button is the right answer rather than adding a second control:
+   the position is already learned, it is already under the cursor, and sending and
+   stopping are the same decision — what should happen next in this conversation. A
+   separate stop button elsewhere on screen would have to be found while watching
+   something that is still running.
+
+   The two states are distinguishable without colour: the glyph changes from a paper
+   plane to a square, and the accessible name changes with it. Colour reinforces the
+   state, it does not carry it.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+#btn-send .send-icon {
+    display: block;
+    pointer-events: none;
+}
+
+/* The stop glyph is present in the markup and out of flow until the state changes, so
+   switching modes cannot shift the button's geometry. */
+#btn-send .send-icon-stop {
+    display: none;
+}
+
+#btn-send[data-mode="stop"] .send-icon-go {
+    display: none;
+}
+
+#btn-send[data-mode="stop"] .send-icon-stop {
+    display: block;
+}
+
+/* Stop is an interrupting action, so it takes the attention tone rather than the
+   signature accent. It is not red: nothing has failed, and reserving red for failure is
+   what keeps red meaningful in this product. */
+#view-chat #btn-send[data-mode="stop"] {
+    border-color: rgba(232, 192, 122, 0.45);
+    background: rgba(232, 192, 122, 0.1);
+    color: var(--a-gold);
+}
+
+#view-chat #btn-send[data-mode="stop"]:hover {
+    background: rgba(232, 192, 122, 0.2);
+    box-shadow: 0 0 16px rgba(232, 192, 122, 0.22);
+}
+
+#btn-send:focus-visible {
+    outline: 2px solid var(--a-cyan);
+    outline-offset: 2px;
+}
+
+#btn-send[data-mode="stop"]:focus-visible {
+    outline-color: var(--a-gold);
+}
+
+/* The run is being cancelled: the control reports that it heard the request instead of
+   going dead, because a second press must not queue a second cancellation. */
+#btn-send[data-busy="true"] {
+    opacity: 0.6;
+    cursor: progress;
+    pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #view-chat #btn-send {
+        transition: none;
+    }
+}

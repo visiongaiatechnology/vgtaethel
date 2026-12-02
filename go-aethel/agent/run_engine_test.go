@@ -131,7 +131,7 @@ func TestRunEngineWaitsForApprovalBeforeToolExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	registry := skills.NewSkillRegistry()
-	registry.Register(&skills.WebBrowserSkill{})
+	registry.Register(browserApprovalDouble())
 	run, err = engine.Advance(run.ID, security.NewPolicyEngine(security.NewSecurityGuard(), security.NewLeaseManager(filepath.Join(t.TempDir(), "leases.json")), security.NewAuditLogger(filepath.Join(t.TempDir(), "audit.json"))), registry)
 	if err != nil {
 		t.Fatalf("Advance failed: %v", err)
@@ -196,7 +196,7 @@ func TestRunApprovalIsBoundToPendingRunStep(t *testing.T) {
 	}
 	policy := security.NewPolicyEngine(security.NewSecurityGuard(), security.NewLeaseManager(filepath.Join(temp, "leases.json")), security.NewAuditLogger(filepath.Join(temp, "audit.json")))
 	registry := skills.NewSkillRegistry()
-	registry.Register(&skills.WebBrowserSkill{})
+	registry.Register(browserApprovalDouble())
 	run, err = engine.Advance(run.ID, policy, registry)
 	if err != nil || run.Status != RunWaitingApproval {
 		t.Fatalf("run did not wait: %+v err=%v", run, err)

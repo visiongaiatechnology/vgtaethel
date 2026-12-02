@@ -182,10 +182,10 @@ func parseUSGSEarthquakes(body io.Reader, source *IntelligenceSource) ([]Intelli
 			title = "[earthquake] " + title
 		}
 		out = append(out, IntelligenceEvent{
-			ID: "usgs_" + feature.ID,
-			Title: title,
+			ID:      "usgs_" + feature.ID,
+			Title:   title,
 			Summary: "[earthquake] M " + magStr + " | USGS magnitude " + magStr,
-			Source: source.Name, SourceURL: feature.Properties.URL,
+			Source:  source.Name, SourceURL: feature.Properties.URL,
 			Longitude: lon, Latitude: lat,
 			Severity: severity, Confidence: 90,
 			ObservedAt: time.UnixMilli(feature.Properties.Time).UTC(),
@@ -200,9 +200,9 @@ type eonetVolcanoCollector struct{}
 func (eonetVolcanoCollector) Parse(source *IntelligenceSource, body io.Reader) ([]IntelligenceEvent, error) {
 	var payload struct {
 		Events []struct {
-			ID    string `json:"id"`
-			Title string `json:"title"`
-			Link  string `json:"link"`
+			ID       string `json:"id"`
+			Title    string `json:"title"`
+			Link     string `json:"link"`
 			Geometry []struct {
 				Date        string    `json:"date"`
 				Coordinates []float64 `json:"coordinates"`
@@ -251,10 +251,10 @@ func (eonetVolcanoCollector) Parse(source *IntelligenceSource, body io.Reader) (
 			title = "[volcano erupting] " + title
 		}
 		out = append(out, IntelligenceEvent{
-			ID: "volcano_" + id,
-			Title: title,
+			ID:      "volcano_" + id,
+			Title:   title,
 			Summary: "[volcano erupting] " + ev.Title + " | NASA EONET open volcanic event",
-			Source: source.Name, SourceURL: strings.TrimSpace(ev.Link),
+			Source:  source.Name, SourceURL: strings.TrimSpace(ev.Link),
 			Longitude: lon, Latitude: lat,
 			Severity: "high", Confidence: 85,
 			ObservedAt: observed,
@@ -300,6 +300,7 @@ func parseCuratedFeed(body io.Reader) ([]curatedItem, error) {
 	}
 	return items, nil
 }
+
 // TruncateIntel shortens intel text for UI/context payloads.
 func TruncateIntel(value string, max int) string {
 	value = strings.TrimSpace(value)

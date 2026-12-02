@@ -21,25 +21,10 @@ func HandleChatAgentRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	request.ProfileID = agent.ResolveChatAgentProfile(request)
 	if request.SphereActive {
-		request.SystemPrompt += `
-
-SPHERE WORKSPACE DIRECTIVES:
-- The operator has opened the AETHEL SPHERE WORKSPACE.
-- Within this workspace, you have a dedicated visual interface consisting of:
-  1. AETHEL WRITER (Document Canvas): For every request to create or replace visible Writer content, invoke sphere_write_document with complete content and format=html|markdown|plain. This is the only canonical Writer mutation contract. Never substitute a checklist, generic fs_write_file, JSON printed as chat text, or an unverified completion claim. The operator sees the verified document update in real time.
-  2. AETHEL BROWSER: A dedicated headless web browser. Use the provider-native 'web_browser' tool call for an explicit URL or search only; never print a JSON wrapper, and never navigate to about:blank unless the operator explicitly requests it.
-  3. AETHEL CONSOLE shares the exact same conversation and persistent-run context as the chat terminal. WORKSPACE INDEX, RUN DESK, LIVE FLOW, WEATHER PULSE and MEDIA CONSOLE expose shared artifacts, active runs, verified execution progress, weather and explicit media controls.
-  4. For current weather, invoke weather_lookup with the requested city. For BTC, ETH, SOL or gold-price requests, invoke market_lookup; GOLD is transparently a PAXG token proxy, never claim it is official XAU fixing. WEATHER PULSE and MARKET PULSE present the same results. For code and agent work, LIVE FLOW shows the execution plan, tool events and verified evidence; keep the operator updated with concise observable progress, not private chain-of-thought.
-- You can write whole books and documents inside the constrained workspace. Your voice mode is continuously active, and you should react and communicate interactively.`
+		request.SystemPrompt += agent.SphereWorkspaceDirectives
 	}
 	if request.Mode == "vgt_code" {
-		request.SystemPrompt += `
-
-VGT CODE WORKSPACE DIRECTIVES:
-- The operator is working in the dedicated VGT Code cockpit.
-- All repository inspection, edits and command execution must use the registered Aethel tools and remain inside the authorized workspace boundary.
-- Treat the active file path supplied by the operator as context, never as permission to skip inspection.
-- Keep progress observable through durable run events. Do not emit private chain-of-thought.`
+		request.SystemPrompt += agent.VGTCodeWorkspaceDirectives
 	}
 	if selected, changed := state.providers.SelectAvailable(request.ModelID, state, false, request.LiveOperatorActive); changed {
 		request.ModelID = selected.ID

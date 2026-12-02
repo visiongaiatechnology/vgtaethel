@@ -33,7 +33,7 @@ body.shadow-osint-active .top-header {
     border-color: var(--shadow-line);
     background: rgba(4, 6, 5, .92);
     box-shadow: 0 14px 40px rgba(0, 0, 0, .34);
-    backdrop-filter: blur(24px) saturate(1.1);
+    backdrop-filter: none;
 }
 
 body.shadow-osint-active .brand-mark {
@@ -134,9 +134,9 @@ body.shadow-osint-active .cyber-button:hover { border-color: var(--shadow-line-h
     position: relative;
     overflow: hidden;
     border: 1px solid var(--shadow-line);
-    background: linear-gradient(145deg, rgba(12, 16, 13, .9), rgba(5, 7, 6, .86));
+    background: linear-gradient(145deg, rgba(12, 16, 13, .94), rgba(5, 7, 6, .92));
     box-shadow: 0 20px 55px rgba(0, 0, 0, .23), inset 0 1px rgba(255, 238, 181, .018);
-    backdrop-filter: blur(18px);
+    backdrop-filter: none;
 }
 
 .shadow-header::after,
@@ -241,7 +241,7 @@ body.shadow-osint-active .cyber-button:hover { border-color: var(--shadow-line-h
 .shadow-map-overlay { z-index: 2; touch-action: none; cursor: grab; }
 .shadow-map-overlay:active { cursor: grabbing; }
 .shadow-globe-telemetry { position: absolute; z-index: 3; top: 13px; left: 14px; display: grid; gap: 3px; pointer-events: none; color: #766c4b; font: 650 7px/1.45 var(--font-mono, monospace); letter-spacing: .12em; }
-.shadow-globe-selection { position: absolute; z-index: 3; right: 14px; top: 13px; width: min(310px, 38%); padding: 12px 14px; border: 1px solid rgba(201, 168, 78, .17); border-left: 2px solid var(--shadow-gold); background: rgba(4, 7, 5, .76); backdrop-filter: blur(14px); color: #918b78; font: 8px/1.5 var(--font-mono, monospace); pointer-events: none; }
+.shadow-globe-selection { position: absolute; z-index: 3; right: 14px; top: 13px; width: min(310px, 38%); padding: 12px 14px; border: 1px solid rgba(201, 168, 78, .17); border-left: 2px solid var(--shadow-gold); background: rgba(4, 7, 5, .88); backdrop-filter: none; color: #918b78; font: 8px/1.5 var(--font-mono, monospace); pointer-events: none; }
 .shadow-globe-selection strong { display: block; margin: 4px 0 5px; color: #efe2b6; font-size: 11px; }
 .shadow-globe-selection p { margin: 0 0 7px; color: #a8a593; }
 .shadow-globe-selection small { color: #756d4f; }
@@ -250,6 +250,9 @@ body.shadow-osint-active .cyber-button:hover { border-color: var(--shadow-line-h
 
 .shadow-progress { height: 5px; border: 1px solid rgba(201, 168, 78, .17); background: #020302; overflow: hidden; }
 .shadow-progress > span { display: block; height: 100%; background: linear-gradient(90deg, #786020, var(--shadow-gold-hi)); box-shadow: 0 0 16px rgba(201, 168, 78, .5); transition: width .3s ease; }
+.shadow-model-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.shadow-model-label { font: 700 8px var(--font-mono, monospace); letter-spacing: .12em; color: var(--shadow-gold); white-space: nowrap; }
+.shadow-model-select { flex: 1 1 220px; width: auto; min-width: 180px; }
 .shadow-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
 .shadow-list { display: grid; gap: 7px; max-height: 440px; overflow: auto; padding-right: 3px; }
 .shadow-record { position: relative; border: 1px solid rgba(201, 168, 78, .1); border-left: 2px solid rgba(201, 168, 78, .38); background: rgba(255, 255, 255, .012); padding: 10px 11px; min-width: 0; transition: .16s ease; }
@@ -272,7 +275,7 @@ body.shadow-osint-active .cyber-button:hover { border-color: var(--shadow-line-h
 .shadow-toggle { accent-color: var(--shadow-gold); }
 .shadow-report-body { margin-top: 8px; color: #aaa797; white-space: pre-wrap; overflow-wrap: anywhere; font: 9px/1.65 var(--font-mono, monospace); }
 .shadow-empty { padding: 24px; color: #696c65; text-align: center; font: 8px monospace; letter-spacing: .14em; }
-.shadow-flash { position: sticky; bottom: 0; z-index: 6; padding: 9px 12px; border: 1px solid var(--shadow-line); background: rgba(5, 8, 6, .95); color: #a49b77; font: 8px monospace; letter-spacing: .06em; backdrop-filter: blur(16px); }
+.shadow-flash { position: sticky; bottom: 0; z-index: 6; padding: 9px 12px; border: 1px solid var(--shadow-line); background: rgba(5, 8, 6, .95); color: #a49b77; font: 8px monospace; letter-spacing: .06em; backdrop-filter: none; }
 .shadow-flash[data-level="error"] { color: #ff6675; border-color: rgba(255, 69, 87, .32); }
 .shadow-flash[data-level="success"] { color: #76d9a4; }
 

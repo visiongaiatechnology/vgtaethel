@@ -1,6 +1,12 @@
 import { RENDERER_MODES } from './renderer_interface.js';
 import { EnhancedCesiumRenderer } from './enhanced_cesium_renderer.js';
 import { sharedSceneState } from './geo_scene_state.js';
+import {
+  mountFallback,
+  syncManagerFallback,
+  selectFallbackItem,
+  retryCesium3D,
+} from './live_globe_fallback.js';
 
 /**
  * GeoManager:
@@ -11,6 +17,8 @@ export class GeoManager {
   constructor() {
     this.container = null;
     this.currentRenderer = null;
+    this.fallback = null;
+    this.retrying3D = false;
     this.mode = RENDERER_MODES.CESIUM_3D;
     this.entities = [];
     this.regions = [];
@@ -42,10 +50,14 @@ export class GeoManager {
     }
 
     const ready = await this.setMode(RENDERER_MODES.CESIUM_3D);
-    if (!ready) return false;
+    // Polling runs for both renderers: the 2D fallback must stay content-identical
+    // to the 3D view instead of freezing on the first snapshot.
     this.startDataPolling();
     this.bindUIControls();
-    return true;
+    if (!ready) {
+      window.runtime?.LogWarning?.('[GEO_MANAGER] Cesium 3D unavailable — shared 2D fallback active');
+    }
+    return ready;
   }
 
   async setMode(mode = RENDERER_MODES.CESIUM_3D) {
@@ -56,6 +68,12 @@ export class GeoManager {
       this.currentRenderer = new EnhancedCesiumRenderer(this.container, {
         onSelectEntity: this.onSelectEntity,
         sceneState: this.sceneState,
+        onFatalRenderIssue: (reason) => {
+          if (this.destroyed || !this.currentRenderer) return;
+          this.currentRenderer.destroy();
+          this.currentRenderer = null;
+          this.renderInitializationFailure(reason);
+        },
       });
       const ready = await this.currentRenderer.init();
       if (!ready) {
@@ -67,6 +85,10 @@ export class GeoManager {
       }
     }
 
+    if (this.fallback) {
+      this.fallback.destroy();
+      this.fallback = null;
+    }
     this.currentRenderer.setData(this.regions, this.links, this.entities);
     this.currentRenderer.setLayers(this.sceneState.layers);
     this.currentRenderer.applyShader(this.sceneState.sensorMode);
@@ -75,17 +97,25 @@ export class GeoManager {
   }
 
   renderInitializationFailure(detail = '') {
-    if (!this.container) return;
-    let panel = document.getElementById('gw-cesium-init-error');
-    if (!panel) {
-      panel = document.createElement('div');
-      panel.id = 'gw-cesium-init-error';
-      panel.className = 'gw-contact-empty font-mono';
-      this.container.appendChild(panel);
-    }
-    panel.textContent = detail
-      ? `CESIUM ENGINE OFFLINE · ${detail}`
-      : 'CESIUM ENGINE OFFLINE · Lokale Runtime konnte nicht initialisiert werden.';
+    this.ensureFallback(detail);
+  }
+
+  /** Mount/refresh the shared 2D fallback instead of leaving a dark stage. */
+  ensureFallback(reason = '') {
+    return mountFallback(this, reason);
+  }
+
+  syncFallbackScene() {
+    syncManagerFallback(this);
+  }
+
+  handleFallbackSelection(selection) {
+    selectFallbackItem(this, selection);
+  }
+
+  /** Retry Cesium 3D from the fallback banner; keeps the 2D view on failure. */
+  retryCesium() {
+    return retryCesium3D(this, (mode) => this.setMode(mode));
   }
 
   setShader(shaderType) {
@@ -99,6 +129,8 @@ export class GeoManager {
     this.sceneState.setLayer(layerName, enabled);
     if (this.currentRenderer) {
       this.currentRenderer.setLayers({ [layerName]: enabled });
+    } else if (this.fallback) {
+      this.syncFallbackScene();
     }
   }
 
@@ -111,6 +143,8 @@ export class GeoManager {
   focus(lat, lon, zoomOrScale) {
     if (this.currentRenderer) {
       this.currentRenderer.focus(lat, lon, zoomOrScale);
+    } else if (this.fallback) {
+      this.fallback.setView(Number(lat), Number(lon));
     }
     this.fetchContactRoster(lat, lon);
   }
@@ -118,6 +152,10 @@ export class GeoManager {
   flyTo(lat, lon, altitude, pitch, heading) {
     if (this.currentRenderer && this.currentRenderer.flyTo) {
       this.currentRenderer.flyTo(lat, lon, altitude, pitch, heading);
+    } else if (this.fallback) {
+      const altitudeM = Math.max(200000, Number(altitude) || 4000000);
+      const scale = Math.max(0.6, Math.min(2.4, 4000000 / altitudeM));
+      this.fallback.setView(Number(lat), Number(lon), scale);
     } else {
       this.focus(lat, lon);
     }
@@ -168,6 +206,8 @@ export class GeoManager {
         }
         if (this.currentRenderer && (entityResponse.status !== 304 || relationResponse.status !== 304)) {
           this.currentRenderer.setData(this.regions, this.links, this.entities);
+        } else if (this.fallback) {
+          this.syncFallbackScene();
         }
         if (Date.now() - this.lastStatusAt > 60000) void this.refreshLayerStatus();
       } catch (error) {
@@ -340,8 +380,17 @@ export class GeoManager {
   }
 
   updateEntityCountHUD() {
-    const totalEl = document.getElementById('gw-cnt-geoint-total');
-    if (totalEl) totalEl.textContent = String(this.entities.length);
+    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+    setTxt('gw-cnt-geoint-total', this.entities.length);
+    const counts = { AIRCRAFT: 0, MIL_AIRCRAFT: 0, VESSEL: 0, SATELLITE: 0, FIRE: 0 };
+    for (const ent of this.entities) {
+      if (ent && Object.prototype.hasOwnProperty.call(counts, ent.type)) counts[ent.type] += 1;
+    }
+    if (counts.AIRCRAFT > 0) setTxt('gw-cnt-aircraft', counts.AIRCRAFT);
+    if (counts.MIL_AIRCRAFT > 0) setTxt('gw-cnt-military', counts.MIL_AIRCRAFT);
+    if (counts.VESSEL > 0) setTxt('gw-cnt-vessels', counts.VESSEL);
+    if (counts.SATELLITE > 0) setTxt('gw-cnt-sats', counts.SATELLITE);
+    if (counts.FIRE > 0) setTxt('gw-cnt-fires', counts.FIRE);
   }
 
   updateModeButtonUI() {
@@ -372,7 +421,7 @@ export class GeoManager {
     if (resetButton) resetButton.onclick = () => this.currentRenderer?.resetGlobe();
     const legendSection = document.getElementById('gw-legend-section');
     const contactPanel = document.getElementById('gw-contact-hud');
-    if (legendSection && contactPanel && contactPanel.parentElement !== legendSection) legendSection.appendChild(contactPanel);
+    if (legendSection && contactPanel && !contactPanel.closest('.gw-left-rail')) legendSection.after(contactPanel);
     const extendedButton = document.getElementById('gw-extended-mode-btn');
     const researchButton = document.getElementById('gw-research-mode-btn');
     const setExtendedMode = enabled => {
@@ -401,6 +450,8 @@ export class GeoManager {
   resize() {
     if (this.currentRenderer) {
       this.currentRenderer.resize();
+    } else if (this.fallback) {
+      this.fallback.resize();
     }
   }
 
@@ -424,6 +475,10 @@ export class GeoManager {
     if (this.currentRenderer) {
       this.currentRenderer.destroy();
       this.currentRenderer = null;
+    }
+    if (this.fallback) {
+      this.fallback.destroy();
+      this.fallback = null;
     }
   }
 }

@@ -1,0 +1,32 @@
+[
+    {
+        "time_tag":  "2026-11-30T13:22:00",
+        "kp_index":  1,
+        "estimated_kp":  1.00,
+        "kp":  "1Z"
+    },
+    {
+        "time_tag":  "2026-11-30T13:23:00",
+        "kp_index":  1,
+        "estimated_kp":  1.00,
+        "kp":  "1Z"
+    },
+    {
+        "time_tag":  "2026-11-30T13:24:00",
+        "kp_index":  1,
+        "estimated_kp":  1.00,
+        "kp":  "1Z"
+    },
+    {
+        "time_tag":  "2026-11-30T13:25:00",
+        "kp_index":  1,
+        "estimated_kp":  1.00,
+        "kp":  "1Z"
+    },
+    {
+        "time_tag":  "2026-11-30T13:26:00",
+        "kp_index":  1,
+        "estimated_kp":  0.67,
+        "kp":  "1M"
+    }
+]

@@ -11,14 +11,11 @@ import (
 	"go-aethel/security"
 )
 
-
 func TestSecurityPoCPathTraversal(t *testing.T) {
-	// Setup workspace environment for test
-	tempWorkspace := "./vgt_workspace"
-	_ = os.MkdirAll(tempWorkspace, 0700)
-	defer func() {
-		// Keep structural workspace intact, do not break running server setup
-	}()
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll("./vgt_workspace", 0700); err != nil {
+		t.Fatal(err)
+	}
 
 	payloads := []struct {
 		input string
@@ -144,4 +141,3 @@ func TestMountFolderSkillWriteAndDuration(t *testing.T) {
 		t.Fatalf("unexpected result: %s", result)
 	}
 }
-

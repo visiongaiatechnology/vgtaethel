@@ -64,8 +64,8 @@ func (a *IntelligenceGeoAdapter) Sync(now time.Time) {
 			Position: GeoPosition{Latitude: event.Latitude, Longitude: event.Longitude}, Timestamp: event.ObservedAt.UTC(),
 			Freshness: geoFreshness(event.ObservedAt, now, intelligenceGeoWindow), Confidence: event.Confidence,
 			Classification: strings.ToUpper(strings.TrimSpace(event.Severity)),
-			Metadata: map[string]any{"summary": strings.TrimSpace(event.Summary), "domain": strings.TrimSpace(event.Domain)},
-			Assessment: AssessmentCorrelated, Location: PrecisionApproximate, ExpiresAt: event.ObservedAt.Add(intelligenceGeoWindow),
+			Metadata:       map[string]any{"summary": strings.TrimSpace(event.Summary), "domain": strings.TrimSpace(event.Domain)},
+			Assessment:     AssessmentCorrelated, Location: PrecisionApproximate, ExpiresAt: event.ObservedAt.Add(intelligenceGeoWindow),
 		})
 	}
 	a.bus.UpsertBatch(entities)

@@ -1,4 +1,5 @@
 import { state } from './state.js';
+import { formatPercent, percentFromInteger } from './osint/confidence.js';
 
 let stream = null;
 const deliveredAlerts = new Set();
@@ -19,7 +20,8 @@ function createAlertToast(alert) {
         'color:#f4f8ff', 'font-family:var(--font-mono,monospace)', 'cursor:pointer'
     ].join(';');
     const label = document.createElement('div');
-    label.textContent = `GLOBAL WATCH ALERT · ${String(alert.severity || 'medium').toUpperCase()} · ${Number(alert.confidence || 0)}%`;
+    // No invented severity or "0 %": an alert without those fields shows that it has none.
+    label.textContent = `GLOBAL WATCH ALERT · ${String(alert.severity || '—').toUpperCase()} · ${formatPercent(percentFromInteger(alert.confidence))}`;
     label.style.cssText = 'color:#ff7a9e;font-size:10px;letter-spacing:.08em;margin-bottom:7px;font-weight:700;';
     const title = document.createElement('div');
     title.textContent = String(alert.title || 'New intelligence threshold alert');

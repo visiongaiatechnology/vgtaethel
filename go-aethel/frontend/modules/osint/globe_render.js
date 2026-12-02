@@ -41,6 +41,11 @@ export function highlightEventInList(idx, showSelectionDetailsFn) {
     targetCard.classList.add("highlighted");
     const summary = targetCard.querySelector(".gw-event-summary");
     if (summary) summary.style.display = "block";
+    const toggle = targetCard.querySelector(".gw-event-toggle");
+    if (toggle) {
+      toggle.setAttribute("aria-expanded", "true");
+      toggle.textContent = "WENIGER ANZEIGEN";
+    }
     targetCard.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 

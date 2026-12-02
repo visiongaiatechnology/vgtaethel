@@ -84,11 +84,12 @@ func HandleGeoIntEntities(w http.ResponseWriter, r *http.Request) {
 			intelligence.WriteIntelJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid spatial radius query"})
 			return
 		}
+		sharedGeoIntService.Aircraft().SetFocusPoint(lat, lon)
 		var types []geoint.GeoEntityType
 		if typeParam != "" {
 			types = append(types, geoint.GeoEntityType(strings.ToUpper(typeParam)))
 		}
-		entities := filterGeoEntitiesSince(sharedGeoIntService.Bus().QueryRadius(lat, lon, rad, types, 0), cutoff, limit)
+		entities := filterAndBalanceGeoEntities(sharedGeoIntService.Bus().QueryRadius(lat, lon, rad, types, 0), cutoff, limit, typeParam == "")
 		_ = json.NewEncoder(w).Encode(map[string]any{"entities": entities, "count": len(entities)})
 		return
 	}
@@ -112,11 +113,12 @@ func HandleGeoIntEntities(w http.ResponseWriter, r *http.Request) {
 			intelligence.WriteIntelJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid bounding box query"})
 			return
 		}
+		sharedGeoIntService.Aircraft().SetFocusPoint((minLat+maxLat)/2.0, (minLon+maxLon)/2.0)
 		var types []geoint.GeoEntityType
 		if typeParam != "" {
 			types = append(types, geoint.GeoEntityType(strings.ToUpper(typeParam)))
 		}
-		entities := filterGeoEntitiesSince(sharedGeoIntService.Bus().QueryBBox(minLat, minLon, maxLat, maxLon, types, 0), cutoff, limit)
+		entities := filterAndBalanceGeoEntities(sharedGeoIntService.Bus().QueryBBox(minLat, minLon, maxLat, maxLon, types, 0), cutoff, limit, typeParam == "")
 		_ = json.NewEncoder(w).Encode(map[string]any{"entities": entities, "count": len(entities)})
 		return
 	}
@@ -128,7 +130,7 @@ func HandleGeoIntEntities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	entities := filterGeoEntitiesSince(sharedGeoIntService.Bus().ListAll(0), cutoff, limit)
+	entities := filterAndBalanceGeoEntities(sharedGeoIntService.Bus().ListAll(0), cutoff, limit, true)
 	_ = json.NewEncoder(w).Encode(map[string]any{"entities": entities, "count": len(entities)})
 }
 
@@ -143,6 +145,56 @@ func filterGeoEntitiesSince(entities []geoint.GeoEntity, cutoff time.Time, limit
 		}
 	}
 	return filtered
+}
+
+// filterAndBalanceGeoEntities ensures one high-volume feed (e.g. Starlink or global ADS-B)
+// never crowds out aircraft, military flights, ships, satellites, cameras, or hazards.
+func filterAndBalanceGeoEntities(entities []geoint.GeoEntity, cutoff time.Time, limit int, stratify bool) []geoint.GeoEntity {
+	fresh := filterGeoEntitiesSince(entities, cutoff, 0)
+	if !stratify || limit <= 0 || len(fresh) <= limit {
+		return fresh
+	}
+	var mil, air, vessel, satCore, satStarlink, rest []geoint.GeoEntity
+	for _, e := range fresh {
+		switch e.Type {
+		case geoint.TypeMilAircraft:
+			mil = append(mil, e)
+		case geoint.TypeAircraft:
+			air = append(air, e)
+		case geoint.TypeVessel:
+			vessel = append(vessel, e)
+		case geoint.TypeSatellite:
+			if strings.Contains(strings.ToUpper(e.Classification), "STARLINK") {
+				satStarlink = append(satStarlink, e)
+			} else {
+				satCore = append(satCore, e)
+			}
+		default:
+			rest = append(rest, e)
+		}
+	}
+	out := make([]geoint.GeoEntity, 0, limit)
+	take := func(src []geoint.GeoEntity, capCount int) []geoint.GeoEntity {
+		n := min(len(src), min(capCount, limit-len(out)))
+		if n <= 0 {
+			return src
+		}
+		out = append(out, src[:n]...)
+		return src[n:]
+	}
+	rest = take(rest, max(2, limit/4))
+	mil = take(mil, max(2, limit/6))
+	satCore = take(satCore, max(2, limit/6))
+	vessel = take(vessel, max(2, limit/5))
+	air = take(air, max(2, limit/4))
+	satStarlink = take(satStarlink, max(1, limit/10))
+	for _, rem := range [][]geoint.GeoEntity{air, vessel, mil, satCore, rest, satStarlink} {
+		if len(out) >= limit {
+			break
+		}
+		take(rem, limit-len(out))
+	}
+	return out
 }
 
 // HandleGeoIntRelations returns only evidence-bound directed SHADOW relations.

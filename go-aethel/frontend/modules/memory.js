@@ -1,5 +1,6 @@
 // STATUS: DIAMANT VGT SUPREME
 import { state } from './state.js';
+import { t } from './i18n.js';
 
 function renderMemoryState(container, message, error = false) {
     const stateElement = document.createElement('div');
@@ -133,10 +134,15 @@ export async function updateMemoryCount() {
     try {
         const res = await fetch(`${state.API_BASE}/v1/memory`);
         const data = await res.json();
-        if (Array.isArray(data)) {
-            elMemoryCount.textContent = `${data.length} Einträge`;
-        } else {
-            elMemoryCount.textContent = `0 Einträge`;
+        const count = Array.isArray(data) ? data.length : 0;
+        elMemoryCount.dataset.count = String(count);
+        elMemoryCount.textContent = `${count} ${t('sidebar.entries')}`;
+        if (!window.__aethelMemoryLangBound) {
+            window.__aethelMemoryLangBound = true;
+            window.addEventListener('aethel:language-changed', () => {
+                const node = document.getElementById('memory-count');
+                if (node && node.dataset.count != null) node.textContent = `${node.dataset.count} ${t('sidebar.entries')}`;
+            });
         }
     } catch (e) {
         elMemoryCount.textContent = `Offline`;

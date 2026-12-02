@@ -41,7 +41,9 @@ func TestGeoQualityProfilesClampOperatorOverrides(t *testing.T) {
 	if got := profile.Get("maxVisibleEntities").ToInteger(); got != 100 {
 		t.Fatalf("entity budget boundary failed: %d", got)
 	}
-	if got := profile.Get("resolutionScale").ToFloat(); got != 1.5 {
+	// A tolerance, not equality: the value crosses a JavaScript runtime boundary and a
+	// float comparison there is not exact by construction.
+	if got := profile.Get("resolutionScale").ToFloat(); got < 1.499999 || got > 1.500001 {
 		t.Fatalf("resolution scale boundary failed: %f", got)
 	}
 }

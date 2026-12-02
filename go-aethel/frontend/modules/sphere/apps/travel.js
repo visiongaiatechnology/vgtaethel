@@ -4,9 +4,73 @@
 
 import { state } from '../../state.js';
 import { contextBus } from '../context_bus.js';
+import { createRelationsSection } from '../relations_section.js';
+import { mountAttachmentSection } from '../attachment_section.js';
+import { renderTripRiskSection } from './travel_risk.js';
+import { renderTripGeoPanel, validateCoordinatePair } from './travel_geo.js';
 
 let tripsList = [];
 let activeTrip = null;
+
+// ── card construction ────────────────────────────────────────────────────────
+//
+// Every value below reaches the panel from a trip record, which is operator and agent
+// input. They are written with textContent, never interpolated into markup: an
+// accommodation name is a string somebody else chose, and a panel that renders it as HTML
+// is an injection sink.
+//
+// The same helpers carry the honesty rule the panel needs. A missing value renders as
+// nothing, not as a plausible default: a reader cannot tell "€150" that came from a source
+// apart from "€150" that was invented to fill a gap, so the panel does not invent.
+
+function columnHeading(text, colour) {
+    const node = document.createElement('strong');
+    node.style.cssText = 'font-size:11px; color:' + colour + ';';
+    node.textContent = text;
+    return node;
+}
+
+function emptyColumn(text) {
+    const node = document.createElement('small');
+    node.style.cssText = 'color:var(--vgt-text-dim); font-size:10px; line-height:1.5;';
+    node.textContent = text;
+    return node;
+}
+
+// An empty workspace says so. It does not manufacture a trip to have something to show.
+function renderNoTrips(container) {
+    container.replaceChildren();
+    const empty = document.createElement('div');
+    empty.style.cssText = 'text-align:center; padding:40px 10px; color:var(--vgt-text-dim); font-size:11px; line-height:1.7;';
+    empty.textContent = 'Noch keine Reise vorhanden. Klicke auf "+ NEUE REISE", um eine anzulegen.';
+    container.appendChild(empty);
+}
+
+function optionCard(option) {
+    const card = document.createElement('div');
+    card.style.cssText = 'background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:6px; padding:8px; font-size:10px;';
+
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex; justify-content:space-between; gap:8px;';
+
+    const title = document.createElement('b');
+    title.textContent = option.title;
+
+    const value = document.createElement('span');
+    value.style.cssText = 'color:var(--vgt-green); white-space:nowrap;';
+    value.textContent = option.value || '—';
+
+    row.append(title, value);
+    card.append(row);
+
+    if (option.detail) {
+        const detail = document.createElement('small');
+        detail.style.cssText = 'color:var(--vgt-text-dim);';
+        detail.textContent = option.detail;
+        card.append(detail);
+    }
+    return card;
+}
 
 /**
  * Render Trip Planner & Global Watch Bridge inside a window body
@@ -78,11 +142,26 @@ export async function renderTravelApp(body) {
                 const data = await res.json();
                 tripsList = data.trips || [];
                 if (tripsList.length === 0) {
-                    // Create default Japan 2027 trip if none exists
-                    await createDefaultSampleTrip();
+                    // An empty workspace is a state, not an invitation to invent a trip.
+                    //
+                    // This used to POST a fully populated twelve-day "Reise Japan 2027" —
+                    // including a fabricated severe-weather Global Watch alert — to
+                    // /v1/sphere/trips. That is a write, not a display: the invention was
+                    // persisted in the object store and was afterwards indistinguishable
+                    // from a trip the operator had entered, and its fake alert rendered in
+                    // the same cards as real intelligence. Invented operational risk is the
+                    // worst thing this app can produce.
+                    renderNoTrips(content);
                     return;
                 }
                 activeTrip = tripsList[0];
+                // A dashboard deep link carries the entity to select. It is consumed once.
+                const pendingSelection = window.__aethelSphereSelection;
+                if (pendingSelection && pendingSelection.app === 'travel' && pendingSelection.objectId) {
+                    const selected = tripsList.find(t => t.id === pendingSelection.objectId);
+                    if (selected) activeTrip = selected;
+                    delete window.__aethelSphereSelection;
+                }
                 updateTripSelect();
                 renderTripDetails();
             }
@@ -132,7 +211,21 @@ export async function renderTravelApp(body) {
 
         const subDest = document.createElement('small');
         subDest.style.cssText = 'color:var(--vgt-orange); font-size:11px;';
-        subDest.textContent = `📍 ${activeTrip.destination} · ${activeTrip.duration_days || 12} Tage · ${activeTrip.start_date || '2027-10-10'} bis ${activeTrip.end_date || '2027-10-22'}`;
+        // Only the facts the trip actually has.
+        //
+        // This line invented all three: a trip with no duration displayed "12 Tage", and one
+        // with no dates displayed "2027-10-10 bis 2027-10-22" — a travel period nobody had
+        // entered, shown next to the real destination as though it were part of the plan.
+        // Absent facts are now absent.
+        const tripFacts = [];
+        if (activeTrip.destination) tripFacts.push(activeTrip.destination);
+        if (Number(activeTrip.duration_days) > 0) tripFacts.push(`${Number(activeTrip.duration_days)} Tage`);
+        if (activeTrip.start_date && activeTrip.end_date) {
+            tripFacts.push(`${activeTrip.start_date} bis ${activeTrip.end_date}`);
+        } else if (activeTrip.start_date) {
+            tripFacts.push(`ab ${activeTrip.start_date}`);
+        }
+        subDest.textContent = tripFacts.length ? `📍 ${tripFacts.join(' · ')}` : '📍 Noch keine Reisedaten erfasst';
         titleBox.append(mainTitle, subDest);
 
         const statusBadge = document.createElement('span');
@@ -146,13 +239,35 @@ export async function renderTravelApp(body) {
         budgetBox.style.cssText = 'display:flex; flex-direction:column; gap:4px; margin-top:6px;';
 
         const budgetLabels = document.createElement('div');
-        budgetLabels.style.cssText = 'display:flex; justify-content:space-between; font-size:10px; color:rgba(255,255,255,0.8);';
-        budgetLabels.innerHTML = `<span>Budget: <b>€${(activeTrip.budget_spent_eur || 0).toLocaleString('de-DE')}</b> von €${(activeTrip.budget_total_eur || 2500).toLocaleString('de-DE')}</span><span>Verbleibend: €${((activeTrip.budget_total_eur || 2500) - (activeTrip.budget_spent_eur || 0)).toLocaleString('de-DE')}</span>`;
+        budgetLabels.style.cssText = 'display:flex; justify-content:space-between; gap:8px; font-size:10px; color:rgba(255,255,255,0.8);';
+
+        // Coerced to numbers and written as text. Two faults are removed together: the
+        // fields went into innerHTML uncoerced, and a missing total was substituted with the
+        // literal 2500 — so a trip with no budget recorded displayed a spend against €2.500
+        // that nobody had entered. A trip without a budget says so instead.
+        const spent = Number(activeTrip.budget_spent_eur) || 0;
+        const total = Number(activeTrip.budget_total_eur);
+        const hasBudget = Number.isFinite(total) && total > 0;
+
+        const spentLabel = document.createElement('span');
+        const spentValue = document.createElement('b');
+        spentValue.textContent = `€${spent.toLocaleString('de-DE')}`;
+        spentLabel.append(document.createTextNode('Budget: '), spentValue);
+        spentLabel.append(document.createTextNode(hasBudget ? ` von €${total.toLocaleString('de-DE')}` : ' — kein Gesamtbudget erfasst'));
+
+        const remainingLabel = document.createElement('span');
+        remainingLabel.style.whiteSpace = 'nowrap';
+        remainingLabel.textContent = hasBudget ? `Verbleibend: €${(total - spent).toLocaleString('de-DE')}` : '';
+
+        budgetLabels.append(spentLabel, remainingLabel);
 
         const budgetBar = document.createElement('div');
         budgetBar.style.cssText = 'height:6px; background:rgba(255,255,255,0.1); border-radius:3px; overflow:hidden;';
         
-        const spentPct = Math.min(100, Math.round(((activeTrip.budget_spent_eur || 0) / (activeTrip.budget_total_eur || 2500)) * 100));
+        // The percentage is computed against the real total, or not at all. Dividing by an
+        // invented 2500 produced a plausible-looking bar for a trip that had no budget, which
+        // is a fabricated reading rather than a missing one.
+        const spentPct = hasBudget ? Math.min(100, Math.round((spent / total) * 100)) : 0;
         const budgetFill = document.createElement('div');
         budgetFill.style.cssText = `height:100%; width:${spentPct}%; background:linear-gradient(90deg, var(--vgt-cyan), var(--vgt-orange));`;
         budgetBar.appendChild(budgetFill);
@@ -161,149 +276,95 @@ export async function renderTravelApp(body) {
         overviewCard.append(topRow, budgetBox);
         content.appendChild(overviewCard);
 
-        // 2. Global Watch Risk Impact Cards (Intelligence Bridge)
-        const risks = activeTrip.global_watch_risks || [];
-        if (risks.length > 0) {
-            const riskSection = document.createElement('section');
-            riskSection.style.cssText = 'display:flex; flex-direction:column; gap:8px;';
+        // 2. Geographic correlation state. Coordinates are optional: without them the panel
+        // states KEINE GEO-KORRELATION instead of letting a region name stand in for a point.
+        content.appendChild(renderTripGeoPanel(activeTrip, (updated) => {
+            activeTrip = updated;
+            const index = tripsList.findIndex(t => t.id === updated.id);
+            if (index >= 0) tripsList[index] = updated;
+            renderTripDetails();
+        }));
 
-            const riskHeader = document.createElement('div');
-            riskHeader.style.cssText = 'display:flex; align-items:center; gap:6px; font-size:11px; color:var(--vgt-orange); font-weight:bold;';
-            riskHeader.innerHTML = `<span>⚠️ GLOBAL WATCH // REISE-LAGEWARNUNG</span>`;
-            riskSection.appendChild(riskHeader);
+        // 3. Global Watch Risk Impact Cards (Intelligence Bridge)
+        // Rendering and the correlation request live in travel_risk.js (SPH-154); the section
+        // is always present so the operator can run the check even with no stored risk.
+        content.appendChild(renderTripRiskSection(activeTrip, (updated, storedCount, basisLabel) => {
+            activeTrip = updated;
+            const index = tripsList.findIndex(t => t.id === updated.id);
+            if (index >= 0) tripsList[index] = updated;
+            renderTripDetails();
+            if (typeof window.showAethelToast === 'function') {
+                const region = String(updated.destination || '').split(',')[0].trim();
+                const basis = basisLabel ? ` (${basisLabel})` : '';
+                window.showAethelToast(`${storedCount} Global-Watch-Lage(n) mit ${region} korreliert${basis}.`, 'success');
+            }
+        }));
 
-            risks.forEach(r => {
-                const card = document.createElement('article');
-                card.className = 'glass-card';
-                card.style.cssText = 'background:linear-gradient(135deg, rgba(255,0,79,0.12), rgba(0,0,0,0.5)); border:1px solid rgba(255,0,79,0.4); border-radius:8px; padding:12px; display:flex; flex-direction:column; gap:6px;';
+        // 4. Typed relations for the trip record. Before batch 31 the relation panel existed
+        // only in the Writer; the shared section is now mounted here as well.
+        content.appendChild(createRelationsSection({ objectId: activeTrip.id, title: `Verknüpfungen für ${activeTrip.title}` }));
 
-                const cardTop = document.createElement('div');
-                cardTop.style.cssText = 'display:flex; justify-content:space-between; align-items:center;';
+        // 5. Files attached to the trip (tickets, bookings). Same shared panel as the Writer.
+        const tripFilesHost = document.createElement('div');
+        tripFilesHost.style.cssText = 'flex:0 0 auto;';
+        content.appendChild(tripFilesHost);
+        mountAttachmentSection(tripFilesHost, () => activeTrip, { title: 'REISE-DATEIEN', emptyStatus: 'Keine Reise ausgewählt.' });
 
-                const rTitle = document.createElement('strong');
-                rTitle.style.cssText = 'font-size:11px; color:#fff;';
-                rTitle.textContent = `${r.region}: ${r.signal}`;
-
-                const conf = document.createElement('span');
-                conf.style.cssText = 'font-size:8px; background:rgba(255,0,79,0.2); color:var(--vgt-red); padding:1px 4px; border-radius:3px; border:1px solid var(--vgt-red);';
-                conf.textContent = `CONFIDENCE: ${r.confidence || 'HIGH'}`;
-
-                cardTop.append(rTitle, conf);
-
-                const desc = document.createElement('p');
-                desc.style.cssText = 'margin:0; font-size:10px; color:rgba(255,255,255,0.8); line-height:1.4;';
-                desc.textContent = `Mögliche Auswirkungen: ${r.potential_impact || 'Flugverspätung / Störung'} (Betroffener Zeitraum: ${r.affected_dates || 'Anreise'})`;
-
-                const btnRow = document.createElement('div');
-                btnRow.style.cssText = 'display:flex; gap:6px; margin-top:4px;';
-
-                const btnGW = document.createElement('button');
-                btnGW.type = 'button';
-                btnGW.className = 'cyber-button';
-                btnGW.style.cssText = 'font-size:9px; padding:2px 8px; background:rgba(0,240,255,0.1); border:1px solid var(--vgt-cyan); color:var(--vgt-cyan); cursor:pointer; width:auto;';
-                btnGW.textContent = 'IN GLOBAL WATCH ÖFFNEN';
-                btnGW.addEventListener('click', () => {
-                    const gwNav = document.getElementById('nav-btn-osint');
-                    gwNav?.click();
-                });
-
-                const btnIgnore = document.createElement('button');
-                btnIgnore.type = 'button';
-                btnIgnore.className = 'cyber-button';
-                btnIgnore.style.cssText = 'font-size:9px; padding:2px 8px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.2); color:#fff; cursor:pointer; width:auto;';
-                btnIgnore.textContent = 'IGNORIEREN';
-                btnIgnore.addEventListener('click', () => {
-                    card.remove();
-                });
-
-                btnRow.append(btnGW, btnIgnore);
-                card.append(cardTop, desc, btnRow);
-                riskSection.appendChild(card);
-            });
-            content.appendChild(riskSection);
-        }
-
-        // 3. Lodging & Itinerary Candidates Grid
+        // 6. Lodging & Itinerary Candidates Grid
         const grid = document.createElement('div');
         grid.style.cssText = 'display:grid; grid-template-columns:1fr 1fr; gap:10px;';
 
         // Lodgings column
         const hotelCol = document.createElement('div');
         hotelCol.style.cssText = 'background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.08); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:6px;';
-        hotelCol.innerHTML = `<strong style="font-size:11px; color:var(--vgt-cyan);">🏨 HOTEL-KANDIDATEN</strong>`;
-        
-        const sampleHotels = activeTrip.lodging_options || [
-            { name: 'Hotel Niwa Tokyo', loc: 'Chiyoda, Tokio', price: '€165/Nacht', rating: '9.1' },
-            { name: 'Richmond Hotel Premier', loc: 'Asakusa, Tokio', price: '€140/Nacht', rating: '8.8' }
-        ];
+        hotelCol.append(columnHeading('🏨 HOTEL-KANDIDATEN', 'var(--vgt-cyan)'));
 
-        sampleHotels.forEach(h => {
-            const hCard = document.createElement('div');
-            hCard.style.cssText = 'background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:6px; padding:8px; font-size:10px;';
-            hCard.innerHTML = `<div style="display:flex; justify-content:space-between;"><b>${h.name}</b><span style="color:var(--vgt-green);">${h.price || '€150'}</span></div><small style="color:var(--vgt-text-dim);">${h.loc || h.location} · Bewertung ${h.rating || '9.0'}</small>`;
-            hotelCol.appendChild(hCard);
-        });
+        // No fallback options and no invented field values.
+        //
+        // This block used to substitute two fabricated Tokyo hotels whenever the trip had
+        // none, and to fill a missing price with "€150" and a missing rating with "9.0" even
+        // when the lodging was real. A reader cannot tell an invented figure from a
+        // researched one, so the panel presented guesses as findings. A travel surface that
+        // makes up prices is worse than an empty one: the operator may act on them.
+        const lodgings = Array.isArray(activeTrip.lodging_options) ? activeTrip.lodging_options : [];
+        if (lodgings.length === 0) {
+            hotelCol.append(emptyColumn('Noch keine Unterkünfte recherchiert.'));
+        } else {
+            for (const lodging of lodgings) {
+                hotelCol.append(optionCard({
+                    title: lodging.name || 'Unbenannte Unterkunft',
+                    value: lodging.price || '',
+                    detail: [lodging.loc || lodging.location || '', lodging.rating ? 'Bewertung ' + lodging.rating : '']
+                        .filter(Boolean).join(' · ')
+                }));
+            }
+        }
 
         // Flights column
         const flightCol = document.createElement('div');
         flightCol.style.cssText = 'background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.08); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:6px;';
-        flightCol.innerHTML = `<strong style="font-size:11px; color:var(--vgt-purple);">✈ FLÜGE & ANREISE</strong>`;
+        flightCol.append(columnHeading('✈ FLÜGE & ANREISE', 'var(--vgt-purple)'));
 
-        const sampleFlights = activeTrip.flight_options || [
-            { airline: 'ANA All Nippon Airways', dep: 'FRA 12:10', arr: 'HND 07:55+1', price: '€890', direct: true },
-            { airline: 'Lufthansa', dep: 'MUC 13:40', arr: 'HND 09:10+1', price: '€920', direct: true }
-        ];
-
-        sampleFlights.forEach(f => {
-            const fCard = document.createElement('div');
-            fCard.style.cssText = 'background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:6px; padding:8px; font-size:10px;';
-            fCard.innerHTML = `<div style="display:flex; justify-content:space-between;"><b>${f.airline}</b><span style="color:var(--vgt-cyan);">${f.price || '€890'}</span></div><small style="color:var(--vgt-text-dim);">${f.dep || f.departure} ➔ ${f.arr || f.arrival} (Direktflug)</small>`;
-            flightCol.appendChild(fCard);
-        });
+        const flights = Array.isArray(activeTrip.flight_options) ? activeTrip.flight_options : [];
+        if (flights.length === 0) {
+            flightCol.append(emptyColumn('Noch keine Verbindungen recherchiert.'));
+        } else {
+            for (const flight of flights) {
+                const route = [flight.dep || flight.departure || '', flight.arr || flight.arrival || '']
+                    .filter(Boolean).join(' → ');
+                // "Direktflug" is asserted only when the record says so. Claiming it
+                // unconditionally told the operator a connecting flight was direct.
+                const detail = [route, flight.direct === true ? 'Direktflug' : ''].filter(Boolean).join(' · ');
+                flightCol.append(optionCard({
+                    title: flight.airline || 'Unbekannte Airline',
+                    value: flight.price || '',
+                    detail
+                }));
+            }
+        }
 
         grid.append(hotelCol, flightCol);
         content.appendChild(grid);
-    }
-
-    async function createDefaultSampleTrip() {
-        const defaultTrip = {
-            title: 'Reise Japan 2027',
-            destination: 'Tokyo, Japan',
-            destinations: ['Kyoto', 'Osaka'],
-            start_date: '2027-10-10',
-            end_date: '2027-10-22',
-            budget_total_eur: 2500,
-            budget_spent_eur: 890,
-            status: 'planning',
-            global_watch_risks: [
-                {
-                    alert_id: 'ALERT-TYPHOON-1',
-                    region: 'Tokyo',
-                    signal: 'Schwere Unwetterwarnung / Wetterfront',
-                    confidence: 'HIGH',
-                    potential_impact: 'Mögliche Verspätung bei Ankunft',
-                    affected_dates: '14. Oktober',
-                    severity: 'WATCH'
-                }
-            ]
-        };
-
-        try {
-            const res = await fetch(`${state.API_BASE}/v1/sphere/trips`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(defaultTrip)
-            });
-            if (res.ok) {
-                const created = await res.json();
-                tripsList = [created];
-                activeTrip = created;
-                updateTripSelect();
-                renderTripDetails();
-            }
-        } catch (err) {
-            console.error('Failed to create sample trip', err);
-        }
     }
 
     function openNewTripModal() {
@@ -332,6 +393,18 @@ export async function renderTravelApp(body) {
                     <label style="display:block; color:var(--vgt-text-dim); margin-bottom:4px;">HAUPTREISEZIEL</label>
                     <input id="trip-input-dest" type="text" placeholder="z.B. Paris, Frankreich" style="width:100%; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.1); color:#fff; padding:6px 10px; border-radius:4px; font-family:var(--font-mono); outline:none;" />
                 </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                    <div>
+                        <label style="display:block; color:var(--vgt-text-dim); margin-bottom:4px;">BREITENGRAD (OPTIONAL)</label>
+                        <input id="trip-input-lat" type="number" step="any" min="-90" max="90" placeholder="z.B. 48.8566" style="width:100%; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.1); color:#fff; padding:5px 8px; border-radius:4px; font-family:var(--font-mono); outline:none;" />
+                    </div>
+                    <div>
+                        <label style="display:block; color:var(--vgt-text-dim); margin-bottom:4px;">LÄNGENGRAD (OPTIONAL)</label>
+                        <input id="trip-input-lon" type="number" step="any" min="-180" max="180" placeholder="z.B. 2.3522" style="width:100%; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.1); color:#fff; padding:5px 8px; border-radius:4px; font-family:var(--font-mono); outline:none;" />
+                    </div>
+                </div>
+                <small style="color:var(--vgt-text-dim); font-size:9px; line-height:1.4;">BREITE -90..90 · LÄNGE -180..180 · BEIDE ODER KEINE. Ohne Koordinaten findet kein Geo-Abgleich statt.</small>
+                <div id="trip-input-geo-error" role="alert" style="font-size:10px; color:var(--vgt-red); line-height:1.4;"></div>
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
                     <div>
                         <label style="display:block; color:var(--vgt-text-dim); margin-bottom:4px;">STARTDATUM</label>
@@ -365,31 +438,51 @@ export async function renderTravelApp(body) {
             const start = dialog.querySelector('#trip-input-start').value;
             const end = dialog.querySelector('#trip-input-end').value;
             const budget = parseFloat(dialog.querySelector('#trip-input-budget').value) || 2000;
+            const geoError = dialog.querySelector('#trip-input-geo-error');
 
+            geoError.textContent = '';
             if (!title || !dest) {
-                alert('Bitte Titel und Reiseziel eingeben.');
+                geoError.textContent = 'BITTE TITEL UND REISEZIEL EINGEBEN.';
                 return;
+            }
+            // Coordinates are optional, but a half pair or an out-of-range value is refused:
+            // a coordinate that cannot be placed on the globe must not be stored.
+            const coordinates = validateCoordinatePair(
+                dialog.querySelector('#trip-input-lat').value,
+                dialog.querySelector('#trip-input-lon').value
+            );
+            if (!coordinates.ok) {
+                geoError.textContent = coordinates.error;
+                return;
+            }
+
+            const payload = {
+                title: title,
+                destination: dest,
+                start_date: start,
+                end_date: end,
+                budget_total_eur: budget,
+                status: 'planning'
+            };
+            if (!coordinates.empty) {
+                payload.latitude = coordinates.latitude;
+                payload.longitude = coordinates.longitude;
             }
 
             try {
                 const res = await fetch(`${state.API_BASE}/v1/sphere/trips`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        title: title,
-                        destination: dest,
-                        start_date: start,
-                        end_date: end,
-                        budget_total_eur: budget,
-                        status: 'planning'
-                    })
+                    body: JSON.stringify(payload)
                 });
-                if (res.ok) {
-                    dialog.remove();
-                    await loadTrips();
+                if (!res.ok) {
+                    geoError.textContent = `REISE NICHT GESPEICHERT: HTTP ${res.status}`;
+                    return;
                 }
+                dialog.remove();
+                await loadTrips();
             } catch (e) {
-                alert('Fehler beim Erstellen der Reise: ' + e.message);
+                geoError.textContent = 'FEHLER BEIM ERSTELLEN DER REISE: ' + String(e && e.message ? e.message : e);
             }
         });
     }

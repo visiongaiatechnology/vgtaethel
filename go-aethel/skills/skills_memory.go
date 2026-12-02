@@ -1,12 +1,12 @@
 package skills
 
 import (
-	"strings"
-	"errors"
-	"go-aethel/security"
 	"encoding/json"
+	"errors"
 	"fmt"
-	
+	"go-aethel/security"
+	"strings"
+
 	"go-aethel/memory"
 	"go-aethel/personal"
 )
@@ -40,6 +40,9 @@ func (s *MemorySaveSkill) Parameters() map[string]interface{} {
 }
 
 func (s *MemorySaveSkill) Execute(args json.RawMessage) (string, error) {
+	if s.Store == nil {
+		return "", errors.New("memory store is not available in this runtime")
+	}
 	var input SaveArgs
 	if err := json.Unmarshal(args, &input); err != nil {
 		return "", err
@@ -98,6 +101,9 @@ func (s *MemoryRecallSkill) Parameters() map[string]interface{} {
 }
 
 func (s *MemoryRecallSkill) Execute(args json.RawMessage) (string, error) {
+	if s.Store == nil {
+		return "", errors.New("memory store is not available in this runtime")
+	}
 	var input RecallArgs
 	if err := json.Unmarshal(args, &input); err != nil {
 		return "", err
@@ -139,6 +145,9 @@ func (s *PersonalMemorySaveSkill) Parameters() map[string]interface{} {
 	}
 }
 func (s *PersonalMemorySaveSkill) Execute(args json.RawMessage) (string, error) {
+	if s.Store == nil {
+		return "", errors.New("personal store is not available in this runtime")
+	}
 	var input PersonalMemorySaveArgs
 	if err := json.Unmarshal(args, &input); err != nil {
 		return "", err
@@ -189,6 +198,9 @@ func (s *PersonalMemoryRecallSkill) Parameters() map[string]interface{} {
 	}
 }
 func (s *PersonalMemoryRecallSkill) Execute(args json.RawMessage) (string, error) {
+	if s.Store == nil {
+		return "", errors.New("personal store is not available in this runtime")
+	}
 	var input PersonalMemoryRecallArgs
 	if err := json.Unmarshal(args, &input); err != nil {
 		return "", err

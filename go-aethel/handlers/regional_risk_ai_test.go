@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go-aethel/intelligence"
+	"go-aethel/provider"
 )
 
 func TestParseAIRegionalRiskJSON_WrappedAndArray(t *testing.T) {
@@ -105,7 +106,7 @@ func TestRiskScoresToRegionalData_PublishesOnlyAISubset(t *testing.T) {
 	scores := MergeAIRegionalScores([]aiRegionScoreDTO{
 		{RegionID: "RUSSIA", OverallRisk: 77, Trend: "up", Narrative: "Kriegskontext", Confidence: 80},
 		{RegionID: "IR", OverallRisk: 71, Trend: "up", Narrative: "Eskalation", Confidence: 75}, // alias → IRAN
-	}, "deepseek/deepseek-v4-flash", "ai", now)
+	}, "deepseek/deepseek-flash", "ai", now)
 
 	baseline := []intelligence.RegionalRiskData{}
 	for _, e := range intelligence.RegionalRiskCatalog() {
@@ -243,4 +244,69 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func TestCollectConfiguredRiskModels_MultiProviderAndPreferred(t *testing.T) {
+	prevState := state
+	state = &appState{
+		providers:      provider.NewProviderRegistry(),
+		getAPIKey:      func() string { return "gsk_stale_key_value" },
+		getOpenAIKey:   func() string { return "sk-openai-valid-key" },
+		getDeepSeekKey: func() string { return "sk-deepseek-valid-key" },
+	}
+	t.Cleanup(func() { state = prevState })
+
+	models := collectConfiguredRiskModels("openai-native/gpt-6.2-sol")
+	if len(models) < 3 {
+		t.Fatalf("expected multi-provider candidates, got %v", models)
+	}
+	if models[0] != "openai-native/gpt-6.2-sol" {
+		t.Fatalf("expected preferred model first, got %s (%v)", models[0], models)
+	}
+	joined := strings.Join(models, ",")
+	if !strings.Contains(joined, "deepseek/deepseek-flash") {
+		t.Fatalf("missing configured DeepSeek fallback in %v", models)
+	}
+	if strings.Contains(joined, "claude/") || strings.Contains(joined, "gemini/") {
+		t.Fatalf("unconfigured provider leaked into candidates: %v", models)
+	}
+}
+
+func TestEnsureAIRegionalRisks_EmptyContextSkipsRetryLockout(t *testing.T) {
+	prevStore := intelligence.SharedIntelStore
+	prevState := state
+	regionalAIEvalMu.Lock()
+	prevLastFail := regionalAILastFailedAttempt
+	prevLastErr := regionalAILastError
+	regionalAILastFailedAttempt = time.Time{}
+	regionalAILastError = ""
+	regionalAIEvalMu.Unlock()
+
+	intelligence.SharedIntelStore = intelligence.NewStore(t.TempDir()+"/empty-lockout.json", nil)
+	state = &appState{
+		providers:    provider.NewProviderRegistry(),
+		getOpenAIKey: func() string { return "sk-openai-valid-key" },
+	}
+	t.Cleanup(func() {
+		intelligence.SharedIntelStore = prevStore
+		state = prevState
+		regionalAIEvalMu.Lock()
+		regionalAILastFailedAttempt = prevLastFail
+		regionalAILastError = prevLastErr
+		regionalAIEvalMu.Unlock()
+	})
+
+	risks, err := EnsureAIRegionalRisks(false, "openai-native/gpt-6.2-sol")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(risks) != 0 {
+		t.Fatalf("expected empty risks on empty store, got %v", regionIDs(risks))
+	}
+	regionalAIEvalMu.Lock()
+	lockedAt := regionalAILastFailedAttempt
+	regionalAIEvalMu.Unlock()
+	if !lockedAt.IsZero() {
+		t.Fatalf("empty context must not trigger 15m AI lockout timestamp, got %v", lockedAt)
+	}
 }

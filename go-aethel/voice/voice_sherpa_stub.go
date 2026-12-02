@@ -61,12 +61,13 @@ func (e *SherpaVoiceEngine) ListVoices() []VoiceInfo {
 // Health stub – reports not configured
 func (e *SherpaVoiceEngine) Health() map[string]interface{} {
 	return map[string]interface{}{
-		"provider":   "sherpa_local",
-		"offline":    true,
-		"configured": false,
-		"voices":     0,
-		"ready":      0,
-		"warnings":   []string{"Sherpa-ONNX ist nicht verfügbar (Build ohne CGO)"},
+		"provider":            "sherpa_local",
+		"offline":             true,
+		"configured":          false,
+		"voices":              0,
+		"ready":               0,
+		"artifact_provenance": ArtifactProvenanceRecords(),
+		"warnings":            []string{"Sherpa-ONNX ist nicht verfügbar (Build ohne CGO)"},
 	}
 }
 

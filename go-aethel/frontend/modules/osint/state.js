@@ -259,7 +259,7 @@ export const REGION_GEO = {
   USA: regionBox(24.5, 49.0, -125.0, -66.9),
   UKRAINE: regionBox(44.3, 52.4, 22.0, 40.2),
   UK: regionBox(49.9, 60.8, -8.6, 1.7),
-  RUSSIA: regionBox(41.2, 77.7, 19.6, 180.0),
+  RUSSIA: regionBox(42.0, 72.5, 28.0, 168.0),
   IRAN: regionBox(25.0, 39.8, 44.0, 63.3),
   CHINA: regionBox(18.2, 53.6, 73.5, 134.8),
   ISRAEL: regionBox(29.4, 33.4, 34.2, 35.9),
@@ -267,6 +267,11 @@ export const REGION_GEO = {
   POLAND: regionBox(49.0, 54.9, 14.1, 24.2),
   BALTICS: regionBox(53.9, 59.7, 20.9, 28.3),
 };
+
+export let countryRiskPolygons = {};
+export function setCountryRiskPolygons(map) {
+  countryRiskPolygons = map && typeof map === 'object' ? map : {};
+}
 
 /** Catalog IDs expected in Regionales Risiko HUD (must match backend catalog). */
 export const REGIONAL_RISK_CATALOG_IDS = Object.freeze([

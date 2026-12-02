@@ -16,7 +16,10 @@ import (
 // HandleSphereTrips handles listing and creating trips.
 func HandleSphereTrips(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	getSphereService() // Ensure init
+	if _, sphereErr := getSphereService(); sphereErr != nil {
+		sphereUnavailable(w, sphereErr)
+		return
+	}
 	eng := globalTravelEng
 
 	switch r.Method {
@@ -86,7 +89,10 @@ func HandleSphereTrips(w http.ResponseWriter, r *http.Request) {
 // HandleSphereTripImpact handles evaluating live Global Watch risk alerts against an active trip.
 func HandleSphereTripImpact(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	getSphereService()
+	if _, sphereErr := getSphereService(); sphereErr != nil {
+		sphereUnavailable(w, sphereErr)
+		return
+	}
 	eng := globalTravelEng
 
 	if r.Method == http.MethodPost {
@@ -101,11 +107,13 @@ func HandleSphereTripImpact(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf(`{"error":"Invalid payload: %s"}`, err.Error()), http.StatusBadRequest)
 			return
 		}
-		if req.Severity == "" {
-			req.Severity = "WATCH"
-		}
-		if req.Confidence == "" {
-			req.Confidence = "HIGH"
+		// No defaults for severity or confidence. The previous code answered an omitted
+		// confidence with "HIGH", which turned a request that named no assessment into a
+		// recorded one. Missing inputs stay missing; the engine marks confidence as
+		// UNASSESSED and refuses an empty region/signal.
+		if strings.TrimSpace(req.Region) == "" || strings.TrimSpace(req.Signal) == "" {
+			http.Error(w, `{"error":"region and signal are required"}`, http.StatusBadRequest)
+			return
 		}
 
 		impact, err := eng.CorrelateGlobalWatchIntelligence(req.TripID, req.Region, req.Signal, req.Severity, req.Confidence)

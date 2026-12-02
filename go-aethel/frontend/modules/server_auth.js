@@ -1,6 +1,8 @@
 // STATUS: DIAMANT VGT SUPREME
 // VGT AETHEL // SERVER MODE AUTHENTICATION & CSRF GATE
 
+import { announce } from './a11y.js';
+
 let currentCSRFToken = '';
 let fetchInterceptorInstalled = false;
 let activeAuthResolve = null;
@@ -102,6 +104,7 @@ function showAuthError(message) {
     const errorText = document.getElementById('auth-gate-error-text');
     if (errorText) errorText.textContent = message || 'Authentifizierung fehlgeschlagen.';
     if (errorBox) errorBox.classList.remove('hidden');
+    announce(message || 'Authentifizierung fehlgeschlagen.', true);
 }
 
 function showAuthGateOverlay(configured = true) {

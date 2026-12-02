@@ -8,7 +8,7 @@ import (
 )
 
 func TestGeoSkillsExecution(t *testing.T) {
-	service := geoint.NewGeoIntService("./vgt_workspace/geoint_skills_test", "")
+	service := geoint.NewGeoIntService(t.TempDir(), "")
 	SetGeoIntService(service)
 
 	// Seed test contacts

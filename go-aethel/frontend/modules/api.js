@@ -17,16 +17,17 @@ export async function checkSystemStatus() {
     }
 }
 
-export async function submitSetup(key, openaiKey, deepseekKey = '', geminiKey = '', claudeKey = '') {
+export async function submitSetup(key, openaiKey, deepseekKey = '', geminiKey = '', claudeKey = '', extra = {}) {
     const res = await fetch(`${state.API_BASE}/v1/setup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
+        body: JSON.stringify({
             api_key: key || '',
             openai_api_key: openaiKey || '',
             deepseek_api_key: deepseekKey || '',
             gemini_api_key: geminiKey || '',
-            claude_api_key: claudeKey || ''
+            claude_api_key: claudeKey || '',
+            ...extra,
         })
     });
     return jsonResponse(res, 'Setup');

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -12,12 +13,13 @@ import (
 
 // VesselCollector manages maritime AIS vessel tracking
 type VesselCollector struct {
-	client       *http.Client
-	bus          *GeoEntityBus
-	cacheMu      sync.RWMutex
-	cachedVessels map[string]GeoEntity
-	lastFetch    time.Time
-	cacheTTL     time.Duration
+	client            *http.Client
+	bus               *GeoEntityBus
+	cacheMu           sync.RWMutex
+	cachedVessels     map[string]GeoEntity
+	lastFetch         time.Time
+	cacheTTL          time.Duration
+	publicFeedEnabled bool
 }
 
 // NewVesselCollector creates a new VesselCollector
@@ -32,16 +34,25 @@ func NewVesselCollector(bus *GeoEntityBus) *VesselCollector {
 	}
 }
 
+// SetPublicAISFeedEnabled toggles live public AIS polling (Digitraffic Marine AIS GeoJSON).
+// Left disabled by default on standalone collector construction so hermetic unit tests without
+// an external feed remain deterministic and never invent ships.
+func (c *VesselCollector) SetPublicAISFeedEnabled(enabled bool) {
+	c.cacheMu.Lock()
+	c.publicFeedEnabled = enabled
+	c.cacheMu.Unlock()
+}
+
 // IngestAISMessage allows live streaming envelopes (WebSocket or webhook) to feed directly into the collector
 func (c *VesselCollector) IngestAISMessage(rawJSON []byte) error {
 	var env struct {
 		MessageType string `json:"MessageType"`
 		MetaData    struct {
-			MMSI       int     `json:"MMSI"`
-			ShipName   string  `json:"ShipName"`
-			Latitude   float64 `json:"latitude"`
-			Longitude  float64 `json:"longitude"`
-			TimeUTC    string  `json:"time_utc"`
+			MMSI      int     `json:"MMSI"`
+			ShipName  string  `json:"ShipName"`
+			Latitude  float64 `json:"latitude"`
+			Longitude float64 `json:"longitude"`
+			TimeUTC   string  `json:"time_utc"`
 		} `json:"MetaData"`
 		Message struct {
 			PositionReport struct {
@@ -127,6 +138,7 @@ func (c *VesselCollector) IngestAISMessage(rawJSON []byte) error {
 // Refresh performs periodic snapshot sync
 func (c *VesselCollector) Refresh(ctx context.Context) ([]GeoEntity, error) {
 	c.cacheMu.RLock()
+	publicEnabled := c.publicFeedEnabled
 	if len(c.cachedVessels) > 0 && time.Since(c.lastFetch) < c.cacheTTL {
 		result := make([]GeoEntity, 0, len(c.cachedVessels))
 		for _, v := range c.cachedVessels {
@@ -137,74 +149,172 @@ func (c *VesselCollector) Refresh(ctx context.Context) ([]GeoEntity, error) {
 	}
 	c.cacheMu.RUnlock()
 
-	// If no live stream is active, we seed standard major maritime choke points and shipping corridors
-	c.cacheMu.Lock()
-	if len(c.cachedVessels) == 0 {
-		c.seedMajorShippingCorridors()
-	}
-	c.lastFetch = time.Now().UTC()
-	result := make([]GeoEntity, 0, len(c.cachedVessels))
-	for _, v := range c.cachedVessels {
-		result = append(result, v)
-	}
-	c.cacheMu.Unlock()
+	if publicEnabled {
+		live, err := c.fetchDigitrafficAIS(ctx)
+		if err == nil && len(live) > 0 {
+			c.cacheMu.Lock()
+			for _, v := range live {
+				mmsi, _ := v.Metadata["mmsi"].(string)
+				if mmsi != "" {
+					c.cachedVessels[mmsi] = v
+				}
+			}
+			c.lastFetch = time.Now().UTC()
+			c.cacheMu.Unlock()
 
-	c.bus.UpsertBatch(result)
+			c.bus.UpsertBatch(live)
+			c.bus.UpdateCollectorStatus("vessels", CollectorStatus{
+				Name:         "Maritime AIS (Digitraffic)",
+				Enabled:      true,
+				ActiveCount:  len(live),
+				LastRefresh:  time.Now().UTC(),
+				SourceStatus: "OK",
+			})
+			return live, nil
+		}
+
+		c.cacheMu.RLock()
+		cached := make([]GeoEntity, 0, len(c.cachedVessels))
+		for _, v := range c.cachedVessels {
+			cached = append(cached, v)
+		}
+		c.cacheMu.RUnlock()
+
+		errMsg := "AIS-Feed nicht erreichbar"
+		if err != nil {
+			errMsg = err.Error()
+		}
+		c.bus.UpdateCollectorStatus("vessels", CollectorStatus{
+			Name:         "Maritime AIS (Digitraffic)",
+			Enabled:      true,
+			ActiveCount:  len(cached),
+			LastRefresh:  time.Now().UTC(),
+			LastError:    errMsg,
+			SourceStatus: "DEGRADED",
+		})
+		return cached, nil
+	}
+
+	c.cacheMu.RLock()
+	cached := make([]GeoEntity, 0, len(c.cachedVessels))
+	for _, v := range c.cachedVessels {
+		cached = append(cached, v)
+	}
+	c.cacheMu.RUnlock()
+
 	c.bus.UpdateCollectorStatus("vessels", CollectorStatus{
 		Name:         "Maritime AIS Stream",
-		Enabled:      true,
-		ActiveCount:  len(result),
+		Enabled:      false,
+		ActiveCount:  len(cached),
 		LastRefresh:  time.Now().UTC(),
-		SourceStatus: "OK",
+		LastError:    "Keine AIS-Quelle konfiguriert; es werden keine Schiffsdaten empfangen.",
+		SourceStatus: "OFFLINE",
 	})
 
-	return result, nil
+	return cached, nil
 }
 
-func (c *VesselCollector) seedMajorShippingCorridors() {
-	now := time.Now().UTC()
-	vessels := []struct {
-		mmsi, name, class, dest string
-		lat, lon, sog, cog      float64
-	}{
-		{"211281000", "EVER GIVEN", "CARGO_CONTAINER", "ROTTERDAM", 30.015, 32.565, 12.4, 340.0},
-		{"477626300", "CMA CGM ANTOINE DE SAINT EXUPERY", "CARGO_CONTAINER", "SINGAPORE", 1.250, 103.850, 15.2, 110.0},
-		{"311000845", "FRONT ALTAIR", "TANKER_CRUDE_OIL", "RAS TANURA", 26.500, 56.400, 11.8, 45.0},
-		{"235085458", "BRITISH RESOLUTE", "TANKER_LNG", "ISLE OF GRAIN", 51.450, 0.700, 14.1, 280.0},
-		{"636019876", "PACIFIC WARRIOR", "BULK_CARRIER", "SHANGHAI", 31.230, 121.750, 10.5, 90.0},
-		{"372002000", "ONE OLYMPUS", "CARGO_CONTAINER", "LOS ANGELES", 33.720, -118.260, 16.0, 270.0},
-		{"228392800", "NORMANDIE", "PASSENGER_FERRY", "PORTSMOUTH", 50.350, -0.950, 18.5, 355.0},
-		{"369970999", "USNS COMFORT", "MILITARY_HOSPITAL_SHIP", "NORFOLK", 36.950, -76.320, 0.0, 0.0},
-		{"338812000", "RESOLUTE TUG", "TUG_SUPPLY", "HOUSTON", 29.350, -94.750, 7.2, 180.0},
-		{"247000100", "VALIANT GUARD", "PATROL_VESSEL", "BAB-EL-MANDEB", 12.650, 43.350, 22.0, 315.0},
+func (c *VesselCollector) fetchDigitrafficAIS(ctx context.Context) ([]GeoEntity, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://meri.digitraffic.fi/api/ais/v1/locations", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "VGT-Aethel-GEOINT/5.0")
+	req.Header.Set("Digitraffic-User", "VGT-Aethel-GEOINT/5.0")
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("digitraffic ais returned status %d", resp.StatusCode)
 	}
 
-	for _, v := range vessels {
-		c.cachedVessels[v.mmsi] = GeoEntity{
-			ID:     "vessel:" + v.mmsi,
-			Type:   TypeVessel,
-			Source: "ais",
-			Label:  v.name,
-			Position: GeoPosition{
-				Latitude:  v.lat,
-				Longitude: v.lon,
-				Heading:   v.cog,
-				Velocity:  v.sog * 0.514444,
-				Course:    v.cog,
-			},
-			Timestamp:      now,
-			Freshness:      1.0,
-			Confidence:     95,
-			Classification: v.class,
-			Metadata: map[string]any{
-				"mmsi":        v.mmsi,
-				"ship_type":   v.class,
-				"destination": v.dest,
-				"speed_knots": v.sog,
-				"course_deg":  v.cog,
-			},
-		}
+	body, err := readBoundedBody(resp.Body, 16*1024*1024)
+	if err != nil {
+		return nil, err
 	}
+
+	var collection struct {
+		Features []struct {
+			Geometry struct {
+				Coordinates []float64 `json:"coordinates"`
+			} `json:"geometry"`
+			Properties struct {
+				MMSI              int64   `json:"mmsi"`
+				SOG               float64 `json:"sog"`
+				COG               float64 `json:"cog"`
+				Heading           int     `json:"heading"`
+				NavStat           int     `json:"navStat"`
+				TimeSec           int64   `json:"time"`
+				TimestampExternal int64   `json:"timestampExternal"`
+			} `json:"properties"`
+		} `json:"features"`
+	}
+	if err := json.Unmarshal(body, &collection); err != nil {
+		return nil, err
+	}
+
+	now := time.Now().UTC()
+	cutoff := now.Add(-30 * time.Minute)
+	vessels := make([]GeoEntity, 0, min(800, len(collection.Features)))
+	for _, feat := range collection.Features {
+		if len(feat.Geometry.Coordinates) < 2 || feat.Properties.MMSI <= 0 {
+			continue
+		}
+		lon := feat.Geometry.Coordinates[0]
+		lat := feat.Geometry.Coordinates[1]
+		if (lat == 0 && lon == 0) || lat < -90 || lat > 90 || lon < -180 || lon > 180 {
+			continue
+		}
+		stamp := now
+		if feat.Properties.TimestampExternal > 0 {
+			stamp = time.UnixMilli(feat.Properties.TimestampExternal).UTC()
+		} else if feat.Properties.TimeSec > 0 {
+			stamp = time.Unix(feat.Properties.TimeSec, 0).UTC()
+		}
+		if stamp.Before(cutoff) {
+			continue
+		}
+		heading := float64(feat.Properties.Heading)
+		if heading <= 0 || heading >= 360 || feat.Properties.Heading == 511 {
+			heading = feat.Properties.COG
+		}
+		mmsi := fmt.Sprintf("%d", feat.Properties.MMSI)
+		vessels = append(vessels, GeoEntity{
+			ID:     "vessel:" + mmsi,
+			Type:   TypeVessel,
+			Source: "digitraffic.fi",
+			Label:  "VESSEL-" + mmsi,
+			Position: GeoPosition{
+				Latitude:  lat,
+				Longitude: lon,
+				Heading:   heading,
+				Velocity:  feat.Properties.SOG * 0.514444,
+				Course:    feat.Properties.COG,
+			},
+			Timestamp:      stamp,
+			Freshness:      1.0,
+			Confidence:     94,
+			Classification: "VESSEL_GENERAL",
+			Metadata: map[string]any{
+				"mmsi":        mmsi,
+				"speed_knots": feat.Properties.SOG,
+				"course_deg":  feat.Properties.COG,
+				"nav_status":  decodeNavStatus(feat.Properties.NavStat),
+			},
+		})
+	}
+	// Prefer underway vessels over stationary anchored hulls if capped.
+	sort.Slice(vessels, func(i, j int) bool {
+		return vessels[i].Position.Velocity > vessels[j].Position.Velocity
+	})
+	if len(vessels) > 800 {
+		vessels = vessels[:800]
+	}
+	return vessels, nil
 }
 
 func classifyAISType(code int) string {

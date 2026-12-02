@@ -1,0 +1,255 @@
+
+.personal-alarm-options {
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-bottom: 12px;
+}
+
+.personal-alarm-option {
+    gap: 6px;
+    color: #fff;
+    cursor: pointer;
+    font-size: 11px;
+}
+
+.personal-alarm-time-label {
+    gap: 8px;
+    cursor: default;
+}
+
+.personal-alarm-time {
+    padding: 5px 10px;
+    border: 1px solid var(--vgt-border);
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.6);
+    color: var(--vgt-cyan);
+    font-size: 12px;
+}
+
+.personal-alarm-actions {
+    gap: 10px;
+}
+
+.personal-alarm-action,
+.personal-alarm-test {
+    padding: 8px 14px;
+    font-size: 10px;
+}
+
+.personal-alarm-test {
+    border: 1px solid var(--vgt-cyan);
+    border-radius: 4px;
+    background: rgba(0, 240, 255, 0.12);
+    color: var(--vgt-cyan);
+    cursor: pointer;
+    font-weight: 700;
+}
+
+.space-dashboard-view {
+    box-sizing: border-box;
+    padding: 20px 22px 28px;
+    overflow-y: auto;
+}
+
+.space-dashboard-header {
+    position: relative;
+    top: 0;
+    margin: 0 0 16px;
+}
+
+.space-dashboard-loading-panel {
+    padding: 18px;
+}
+
+.space-dashboard-loading-note {
+    margin-top: 8px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   SPHERE 2.0 — PERSONAL OPERATIONS DESKTOP (DIAMANT VGT SUPREME)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Sphere Desktop Workspace & Window Layering */
+#view-sphere .sphere-desktop {
+    position: absolute !important;
+    inset: 58px 0 0 0 !important;
+    z-index: 10 !important;
+    pointer-events: none !important;
+    overflow: hidden !important;
+}
+
+#view-sphere #sphere-app-layer {
+    position: absolute !important;
+    inset: 0 !important;
+    z-index: 20 !important;
+    pointer-events: none !important;
+}
+
+#view-sphere #sphere-sidecar-drawer {
+    position: absolute !important;
+    right: 14px !important;
+    top: 14px !important;
+    bottom: 84px !important;
+    width: 300px !important;
+    z-index: 85 !important;
+    pointer-events: auto !important;
+}
+
+/* Window Stacking & Active Focus */
+.sphere-window {
+    position: absolute !important;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    z-index: 100 !important;
+    pointer-events: auto !important;
+    background: linear-gradient(150deg, rgba(12, 20, 36, 0.985), rgba(5, 8, 18, 0.995)) !important;
+    border-radius: 16px !important;
+    border: 1px solid rgba(0, 240, 255, 0.25) !important;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(0, 240, 255, 0.15) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    transition: box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s;
+    user-select: none;
+}
+
+.sphere-window.active-focus {
+    box-shadow: 0 0 45px rgba(0, 240, 255, 0.4), inset 0 0 0 1px rgba(0, 240, 255, 0.5) !important;
+}
+
+.sphere-window.hidden-vdesktop {
+    display: none !important;
+}
+
+.sphere-window.sphere-accent-cyan {
+    border-color: rgba(0, 240, 255, 0.35) !important;
+}
+
+.sphere-window.sphere-accent-purple {
+    border-color: rgba(138, 43, 226, 0.4) !important;
+}
+
+.sphere-window.sphere-accent-purple.active-focus {
+    box-shadow: 0 0 45px rgba(138, 43, 226, 0.45), inset 0 0 0 1px rgba(138, 43, 226, 0.6) !important;
+}
+
+.sphere-window.sphere-accent-orange {
+    border-color: rgba(255, 123, 0, 0.4) !important;
+}
+
+.sphere-window.sphere-accent-orange.active-focus {
+    box-shadow: 0 0 45px rgba(255, 123, 0, 0.45), inset 0 0 0 1px rgba(255, 123, 0, 0.6) !important;
+}
+
+/* Window Header Controls & Buttons */
+.window-controls {
+    display: flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+}
+
+.win-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 14px !important;
+    height: 14px !important;
+    padding: 0 !important;
+    border-radius: 50% !important;
+    border: 1px solid rgba(255, 255, 255, 0.3) !important;
+    cursor: pointer !important;
+    font-family: var(--font-mono), monospace !important;
+    font-size: 9px !important;
+    font-weight: 900 !important;
+    line-height: 1 !important;
+    transition: transform 0.15s ease, filter 0.15s ease, box-shadow 0.15s ease !important;
+    user-select: none !important;
+}
+
+.win-btn:hover {
+    transform: scale(1.18) !important;
+    filter: brightness(1.25) !important;
+}
+
+/* Minimize Button (Amber) */
+.win-btn-min,
+.sphere-win-min {
+    background: #ffbd2e !important;
+    color: #3b2800 !important;
+    border-color: rgba(255, 189, 46, 0.8) !important;
+    box-shadow: 0 0 8px rgba(255, 189, 46, 0.4) !important;
+}
+
+/* Maximize / Normal Size Button (Green/Cyan) */
+.win-btn-max,
+.sphere-win-max {
+    background: #27c93f !important;
+    color: #013009 !important;
+    border-color: rgba(39, 201, 63, 0.8) !important;
+    box-shadow: 0 0 8px rgba(39, 201, 63, 0.4) !important;
+}
+
+/* Close Button (Red) */
+.win-btn-close,
+.sphere-win-close {
+    background: #ff5f56 !important;
+    color: #3b0502 !important;
+    border-color: rgba(255, 95, 86, 0.8) !important;
+    box-shadow: 0 0 8px rgba(255, 95, 86, 0.4) !important;
+}
+
+/* 8-Directional Window Resize Handles */
+.sphere-resize-handle {
+    position: absolute;
+    z-index: 20;
+}
+
+.sphere-resize-n {
+    top: 0; left: 8px; right: 8px; height: 6px; cursor: n-resize;
+}
+.sphere-resize-s {
+    bottom: 0; left: 8px; right: 8px; height: 6px; cursor: s-resize;
+}
+.sphere-resize-e {
+    top: 8px; bottom: 8px; right: 0; width: 6px; cursor: e-resize;
+}
+.sphere-resize-w {
+    top: 8px; bottom: 8px; left: 0; width: 6px; cursor: w-resize;
+}
+.sphere-resize-ne {
+    top: 0; right: 0; width: 12px; height: 12px; cursor: ne-resize;
+}
+.sphere-resize-nw {
+    top: 0; left: 0; width: 12px; height: 12px; cursor: nw-resize;
+}
+.sphere-resize-se {
+    bottom: 0; right: 0; width: 12px; height: 12px; cursor: se-resize;
+}
+.sphere-resize-sw {
+    bottom: 0; left: 0; width: 12px; height: 12px; cursor: sw-resize;
+}
+
+/* Virtual Desktop Switcher in Topbar */
+.sphere-virtual-desktop-switcher {
+    margin: 0 auto;
+}
+
+.sphere-vdesktop-btn:hover {
+    color: #fff !important;
+    background: rgba(255, 255, 255, 0.08) !important;
+}
+
+/* Modal Backdrops */
+.sphere-modal-backdrop {
+    animation: sphereFadeIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes sphereFadeIn {
+    from { opacity: 0; transform: scale(0.98); }
+    to { opacity: 1; transform: scale(1); }
+}
+
+.sphere-sendto-target-btn:hover {
+    transform: translateY(-1px);
+}
+

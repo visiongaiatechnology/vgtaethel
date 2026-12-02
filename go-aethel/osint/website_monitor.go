@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go-aethel/intelligence"
+	"go-aethel/security"
 )
 
 var websiteMonitorScheduler sync.Once
@@ -21,7 +22,7 @@ func StartWebsiteMonitorScheduler(ctx context.Context, store *intelligence.Store
 		return
 	}
 	websiteMonitorScheduler.Do(func() {
-		go func() {
+		go security.ProtectBackgroundWorker("osint.website_monitor_scheduler", func() {
 			ticker := time.NewTicker(time.Minute)
 			defer ticker.Stop()
 			for {
@@ -29,10 +30,12 @@ func StartWebsiteMonitorScheduler(ctx context.Context, store *intelligence.Store
 				case <-ctx.Done():
 					return
 				case now := <-ticker.C:
-					runDueWebsiteMonitors(ctx, store, now.UTC())
+					security.ProtectBackgroundTask("osint.website_monitor_cycle", func() {
+						runDueWebsiteMonitors(ctx, store, now.UTC())
+					})
 				}
 			}
-		}()
+		})
 	})
 }
 

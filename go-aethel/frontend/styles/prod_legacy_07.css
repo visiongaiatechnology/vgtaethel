@@ -1,0 +1,387 @@
+
+.markdown-body h2,
+.gw-briefing-content h2,
+.gw-report-reader-body h2 {
+    font-size: 18px !important;
+    font-weight: 750 !important;
+    color: var(--vgt-cyan) !important;
+    margin: 32px 0 16px 0 !important;
+    padding-bottom: 8px !important;
+    border-bottom: 1px solid rgba(0, 240, 255, 0.22) !important;
+}
+
+.markdown-body h3,
+.gw-briefing-content h3,
+.gw-report-reader-body h3 {
+    font-size: 15px !important;
+    font-weight: 700 !important;
+    color: var(--vgt-orange) !important;
+    margin: 24px 0 12px 0 !important;
+}
+
+.markdown-body h4,
+.gw-briefing-content h4,
+.gw-report-reader-body h4 {
+    font-size: 13px !important;
+    font-weight: 700 !important;
+    color: var(--vgt-purple) !important;
+    margin: 20px 0 10px 0 !important;
+}
+
+.markdown-body p,
+.gw-briefing-content p,
+.gw-report-reader-body p {
+    margin: 0 0 16px 0;
+    font-size: 14px;
+    line-height: 1.7;
+    color: #cbd5e1;
+}
+
+.markdown-body strong,
+.markdown-body b,
+.gw-briefing-content strong,
+.gw-report-reader-body strong {
+    color: #ffffff;
+    font-weight: 700;
+}
+
+/* Executive Tables */
+.markdown-body table,
+.gw-briefing-content table,
+.gw-report-reader-body table,
+.intel-table {
+    width: 100% !important;
+    border-collapse: separate !important;
+    border-spacing: 0 !important;
+    margin: 20px 0 24px 0 !important;
+    border-radius: 12px !important;
+    overflow: hidden !important;
+    background: rgba(6, 12, 26, 0.75) !important;
+    border: 1px solid rgba(0, 240, 255, 0.22) !important;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5) !important;
+}
+
+.markdown-body table thead tr,
+.gw-briefing-content table thead tr,
+.gw-report-reader-body table thead tr,
+.intel-table thead tr {
+    background: linear-gradient(90deg, rgba(0, 240, 255, 0.16), rgba(167, 139, 250, 0.1)) !important;
+}
+
+.markdown-body table th,
+.gw-briefing-content table th,
+.gw-report-reader-body table th,
+.intel-table th {
+    padding: 13px 16px !important;
+    font-family: var(--font-mono) !important;
+    font-size: 10px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.1em !important;
+    text-transform: uppercase !important;
+    color: var(--vgt-cyan) !important;
+    border-bottom: 1px solid rgba(0, 240, 255, 0.3) !important;
+    text-align: left !important;
+}
+
+.markdown-body table td,
+.gw-briefing-content table td,
+.gw-report-reader-body table td,
+.intel-table td {
+    padding: 13px 16px !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05) !important;
+    font-size: 13px !important;
+    line-height: 1.55 !important;
+    color: #e2e8f0 !important;
+    vertical-align: top !important;
+}
+
+.markdown-body table tbody tr:last-child td,
+.gw-briefing-content table tbody tr:last-child td,
+.gw-report-reader-body table tbody tr:last-child td,
+.intel-table tbody tr:last-child td {
+    border-bottom: none !important;
+}
+
+.markdown-body table tbody tr:nth-child(even),
+.gw-briefing-content table tbody tr:nth-child(even),
+.gw-report-reader-body table tbody tr:nth-child(even),
+.intel-table tbody tr:nth-child(even) {
+    background: rgba(255, 255, 255, 0.02) !important;
+}
+
+.markdown-body table tbody tr:hover,
+.gw-briefing-content table tbody tr:hover,
+.gw-report-reader-body table tbody tr:hover,
+.intel-table tbody tr:hover {
+    background: rgba(0, 240, 255, 0.06) !important;
+}
+
+/* Priority Badges in Table Cells */
+.vgt-p-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 32px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 6px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+}
+
+.vgt-p-badge.p-critical {
+    background: rgba(244, 63, 94, 0.22);
+    border: 1px solid #f43f5e;
+    color: #f43f5e;
+    box-shadow: 0 0 10px rgba(244, 63, 94, 0.3);
+}
+
+.vgt-p-badge.p-high {
+    background: rgba(251, 146, 60, 0.22);
+    border: 1px solid #fb923c;
+    color: #fb923c;
+}
+
+.vgt-p-badge.p-medium {
+    background: rgba(234, 179, 8, 0.2);
+    border: 1px solid #eab308;
+    color: #eab308;
+}
+
+.vgt-p-badge.p-normal {
+    background: rgba(0, 232, 255, 0.12);
+    border: 1px solid rgba(0, 232, 255, 0.35);
+    color: var(--vgt-cyan);
+}
+
+/* Signal List Items */
+.markdown-body ul,
+.gw-briefing-content ul,
+.gw-report-reader-body ul,
+.intel-signal-list {
+    margin: 16px 0 !important;
+    padding: 0 !important;
+    list-style: none !important;
+}
+
+.markdown-body li,
+.gw-briefing-content li,
+.gw-report-reader-body li,
+.intel-signal-item {
+    position: relative !important;
+    padding: 12px 16px 12px 18px !important;
+    margin-bottom: 10px !important;
+    border-radius: 10px !important;
+    background: rgba(10, 18, 36, 0.5) !important;
+    border: 1px solid rgba(255, 255, 255, 0.05) !important;
+    border-left: 3px solid var(--vgt-cyan) !important;
+    transition: all 0.2s var(--ease-out) !important;
+}
+
+.markdown-body li:hover,
+.gw-briefing-content li:hover,
+.gw-report-reader-body li:hover,
+.intel-signal-item:hover {
+    background: rgba(0, 240, 255, 0.06) !important;
+    border-color: rgba(0, 240, 255, 0.25) !important;
+    transform: translateX(2px);
+}
+
+.markdown-body li strong,
+.markdown-body li b,
+.gw-briefing-content li strong,
+.gw-report-reader-body li strong {
+    color: var(--vgt-cyan) !important;
+    font-weight: 700 !important;
+    font-size: 14px !important;
+    margin-right: 4px;
+}
+
+/* Special Dossier Meta Card (Subtitle lines) */
+.intel-dossier-meta-card {
+    background: linear-gradient(135deg, rgba(167, 139, 250, 0.12), rgba(0, 232, 255, 0.06));
+    border: 1px solid rgba(167, 139, 250, 0.28);
+    border-radius: 10px;
+    padding: 10px 16px;
+    font-style: italic;
+    color: #e2e8f0;
+    margin-bottom: 20px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   CHAT TERMINAL & MESSAGE TYPOGRAPHY POLISH (2026)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Message Bubble Styling */
+#chat-output .message.assistant .msg-body {
+    background: linear-gradient(145deg, rgba(14, 22, 42, 0.92), rgba(6, 11, 24, 0.96)) !important;
+    border: 1px solid rgba(0, 240, 255, 0.22) !important;
+    border-left: 3px solid var(--vgt-cyan) !important;
+    border-radius: 14px !important;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
+    color: #e2e8f0 !important;
+    padding: 20px 24px !important;
+    font-family: var(--font-sans) !important;
+    font-size: 14px !important;
+    line-height: 1.65 !important;
+}
+
+#chat-output .message.user .msg-body {
+    background: linear-gradient(135deg, rgba(0, 240, 255, 0.12), rgba(167, 139, 250, 0.06)) !important;
+    border: 1px solid rgba(0, 240, 255, 0.35) !important;
+    border-radius: 14px !important;
+    border-top-right-radius: 4px !important;
+    color: #ffffff !important;
+    padding: 16px 20px !important;
+    font-family: var(--font-sans) !important;
+    font-size: 14px !important;
+}
+
+/* Chat Message Headers */
+#chat-output .msg-header {
+    font-family: var(--font-mono) !important;
+    font-size: 10px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.14em !important;
+    margin-bottom: 6px !important;
+}
+
+/* Lists & Double Bullet Fix in Chat Messages */
+#chat-output .msg-body ul,
+#chat-output .msg-body ol {
+    list-style: none !important;
+    padding-left: 0 !important;
+    margin: 14px 0 !important;
+}
+
+/* Regular Bullet Items in Chat */
+#chat-output .msg-body li.chat-bullet-item,
+#chat-output .msg-body ul ul li {
+    list-style: none !important;
+    position: relative !important;
+    padding-left: 22px !important;
+    margin-bottom: 8px !important;
+    color: #cbd5e1 !important;
+    font-size: 13.5px !important;
+    line-height: 1.6 !important;
+}
+
+#chat-output .msg-body li.chat-bullet-item::before,
+#chat-output .msg-body ul ul li::before {
+    content: "•" !important;
+    position: absolute !important;
+    left: 4px !important;
+    top: 0 !important;
+    color: var(--vgt-cyan) !important;
+    font-size: 15px !important;
+    line-height: 1.5 !important;
+    text-shadow: 0 0 8px rgba(0, 240, 255, 0.6) !important;
+}
+
+/* Numbered Header Items in Chat (Fixes • 1. / • 2. double bullet issue!) */
+#chat-output .msg-body li.is-numbered-header {
+    list-style: none !important;
+    padding-left: 0 !important;
+    margin-top: 20px !important;
+    margin-bottom: 10px !important;
+    font-size: 15px !important;
+    font-weight: 800 !important;
+    color: #ffffff !important;
+    display: block !important;
+}
+
+#chat-output .msg-body li.is-numbered-header::before {
+    display: none !important;
+    content: none !important;
+}
+
+#chat-output .msg-body li.is-numbered-header > strong,
+#chat-output .msg-body li.is-numbered-header > b {
+    color: #ffffff !important;
+    font-size: 15px !important;
+    letter-spacing: -0.01em !important;
+}
+
+/* Nested sub-lists under a numbered header */
+#chat-output .msg-body li.is-numbered-header > ul,
+#chat-output .msg-body ul ul {
+    margin-top: 10px !important;
+    margin-bottom: 14px !important;
+    padding-left: 12px !important;
+    border-left: 2px solid rgba(0, 240, 255, 0.25) !important;
+}
+
+/* Focus / Highlight Banners (📍 FOKUS: DEUTSCHLAND) */
+#chat-output .msg-body .chat-focus-banner {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    background: linear-gradient(135deg, rgba(0, 240, 255, 0.12), rgba(167, 139, 250, 0.06)) !important;
+    border: 1px solid rgba(0, 240, 255, 0.3) !important;
+    border-radius: 8px !important;
+    padding: 8px 14px !important;
+    margin: 12px 0 !important;
+    color: var(--vgt-cyan) !important;
+    font-family: var(--font-mono) !important;
+    font-size: 12px !important;
+    font-weight: 800 !important;
+    letter-spacing: 0.05em !important;
+}
+
+/* Chat Message Dividers */
+#chat-output .msg-body hr {
+    border: none !important;
+    height: 1px !important;
+    background: linear-gradient(90deg, transparent, rgba(0, 240, 255, 0.35), transparent) !important;
+    margin: 20px 0 !important;
+}
+
+/* Code Blocks in Chat */
+#chat-output .msg-body pre {
+    background: rgba(4, 8, 18, 0.85) !important;
+    border: 1px solid rgba(0, 240, 255, 0.2) !important;
+    border-radius: 10px !important;
+    padding: 14px 18px !important;
+    font-family: var(--font-mono) !important;
+    font-size: 12px !important;
+    color: #edfaff !important;
+    overflow-x: auto !important;
+    margin: 14px 0 !important;
+}
+
+#chat-output .msg-body code {
+    font-family: var(--font-mono) !important;
+    background: rgba(0, 240, 255, 0.08) !important;
+    color: var(--vgt-cyan) !important;
+    padding: 2px 6px !important;
+    border-radius: 4px !important;
+    font-size: 12px !important;
+}
+
+.personal-alarm-card {
+    margin: 18px 0;
+    padding: 16px;
+    border: 1px solid rgba(0, 240, 255, 0.25);
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.45);
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+}
+
+.personal-alarm-title,
+.personal-alarm-options,
+.personal-alarm-option,
+.personal-alarm-actions {
+    display: flex;
+    align-items: center;
+}
+
+.personal-alarm-title {
+    gap: 8px;
+    margin: 0 0 12px;
+    color: var(--vgt-cyan);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+}
