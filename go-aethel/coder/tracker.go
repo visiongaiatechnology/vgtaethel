@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -249,25 +250,32 @@ func runGit(root string, timeout time.Duration, args ...string) (string, error) 
 	// buildGitCommandArguments; the hardening preamble cannot be caller-modified; no shell is used.
 	command := exec.CommandContext(ctx, gitPath, commandArgs...)
 	configureBackgroundProcess(command)
-	var output bytes.Buffer
-	command.Stdout = &limitedWriter{target: &output, remaining: maximumGitOutput}
-	command.Stderr = &limitedWriter{target: &output, remaining: 32 << 10}
+	var stdoutBuf, stderrBuf bytes.Buffer
+	command.Stdout = &limitedWriter{target: &stdoutBuf, remaining: maximumGitOutput}
+	command.Stderr = &limitedWriter{target: &stderrBuf, remaining: 32 << 10}
 	err = command.Run()
+	combined := stdoutBuf.String()
+	if err != nil && stderrBuf.Len() > 0 {
+		combined += stderrBuf.String()
+	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return output.String(), errors.New("git operation timed out")
+		return combined, errors.New("git operation timed out")
 	}
 	if err != nil {
-		return output.String(), fmt.Errorf("git operation failed")
+		return combined, fmt.Errorf("git operation failed")
 	}
-	return output.String(), nil
+	return combined, nil
 }
 
 type limitedWriter struct {
+	mu        sync.Mutex
 	target    *bytes.Buffer
 	remaining int
 }
 
 func (writer *limitedWriter) Write(data []byte) (int, error) {
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
 	original := len(data)
 	if writer.remaining <= 0 {
 		return original, nil
