@@ -6,11 +6,13 @@ on:
     paths:
       - "go-aethel/**"
       - ".github/workflows/ci.yml"
+      - ".gitattributes"
   push:
     branches: ["main"]
     paths:
       - "go-aethel/**"
       - ".github/workflows/ci.yml"
+      - ".gitattributes"
 
 permissions:
   contents: read
